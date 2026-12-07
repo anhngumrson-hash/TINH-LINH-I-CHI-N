@@ -1,0 +1,501 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    --font-display: 'Montserrat', 'Be Vietnam Pro', sans-serif;
+    --bg-obsidian: #060913;
+    --bg-surface: rgba(13, 20, 38, 0.82);
+    --safe-x: clamp(20px, 4vw, 64px);
+    --safe-y: clamp(16px, 4vh, 44px);
+  }
+
+  html,
+  body,
+  #root {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--bg-obsidian);
+    color: #f1f5f9;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* TV Safe Zone Padding */
+.tv-safe-zone {
+  padding: var(--safe-y) var(--safe-x);
+}
+
+/* Modern Anime Angled Clip-Path Panels */
+.clip-angled {
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+}
+
+.clip-angled-sm {
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+
+.clip-slant-right {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 18px) 100%, 0 100%);
+}
+
+.clip-slant-left {
+  clip-path: polygon(18px 0, 100% 0, 100% 100%, 0 100%);
+}
+
+.clip-cutin {
+  clip-path: polygon(0 12%, 100% 0, 100% 88%, 0 100%);
+}
+
+/* High-Visibility 10-Foot Focus Ring for Keyboard & Gamepad */
+.tv-focus-active,
+.tv-focusable:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px #f8fafc, 0 0 0 6px rgba(56, 189, 248, 0.85), 0 0 28px rgba(56, 189, 248, 0.55);
+  transform: translateY(-2px) scale(1.015);
+  z-index: 20;
+}
+
+/* Glassmorphism Surface */
+.anime-glass {
+  background: linear-gradient(145deg, rgba(16, 24, 46, 0.88), rgba(9, 14, 28, 0.82));
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+/* ==================== ANIME 60FPS KEYFRAMES ==================== */
+
+@keyframes floatIdle {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.02);
+  }
+}
+
+@keyframes breatheGround {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1);
+  }
+  50% {
+    transform: scaleY(1.035) scaleX(0.985);
+  }
+}
+
+@keyframes particleDrift {
+  0% {
+    transform: translateY(20px) translateX(0px) scale(0.8);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateY(-120px) translateX(24px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes diagonalFlash {
+  0% {
+    transform: translateX(-120%) skewX(-24deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(140%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes speedlinesSpin {
+  0% {
+    transform: rotate(0deg) scale(1.06);
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: rotate(8deg) scale(1.12);
+    opacity: 0;
+  }
+}
+
+@keyframes shockwaveExpand {
+  0% {
+    transform: scale(0.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes bossCutInSlide {
+  0% {
+    transform: translateX(-100%) skewX(-8deg);
+    opacity: 0;
+  }
+  15% {
+    transform: translateX(0%) skewX(-8deg);
+    opacity: 1;
+  }
+  82% {
+    transform: translateX(0%) skewX(-8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%) skewX(-8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes itemCutInSlide {
+  0% {
+    transform: translateX(100%) skewX(-12deg);
+    opacity: 0;
+  }
+  22% {
+    transform: translateX(0%) skewX(-12deg);
+    opacity: 1;
+  }
+  78% {
+    transform: translateX(0%) skewX(-12deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-100%) skewX(-12deg);
+    opacity: 0;
+  }
+}
+
+@keyframes urgentEdgePulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes heartbeatTimer {
+  0%, 100% {
+    transform: scale(1);
+  }
+  20% {
+    transform: scale(1.1);
+  }
+  40% {
+    transform: scale(0.97);
+  }
+  60% {
+    transform: scale(1.07);
+  }
+}
+
+/* 6-Beat Capture Sequence */
+@keyframes orbThrowArc {
+  0% {
+    transform: translate(-34vw, 18vh) scale(0.75) rotate(0deg);
+    opacity: 1;
+  }
+  45% {
+    transform: translate(-12vw, -18vh) scale(1.1) rotate(240deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(0vw, 0vh) scale(1) rotate(520deg);
+    opacity: 1;
+  }
+}
+
+@keyframes orbTrailFade {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+}
+
+@keyframes impactFrameFlash {
+  0% {
+    opacity: 1;
+    filter: contrast(2.8) brightness(1.9);
+  }
+  100% {
+    opacity: 0;
+    filter: contrast(1) brightness(1);
+  }
+}
+
+@keyframes monsterAbsorbBeam {
+  0% {
+    transform: scale(1) translateY(0);
+    filter: brightness(1);
+    opacity: 1;
+  }
+  35% {
+    transform: scale(1.12, 0.85) translateY(-8px);
+    filter: brightness(4) saturate(0.2);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.05) translateY(20px);
+    filter: brightness(6);
+    opacity: 0;
+  }
+}
+
+@keyframes orbShakeLeft {
+  0% { transform: rotate(0deg) translateX(0); }
+  25% { transform: rotate(-28deg) translateX(-14px); }
+  55% { transform: rotate(12deg) translateX(6px); }
+  80% { transform: rotate(-6deg) translateX(-2px); }
+  100% { transform: rotate(0deg) translateX(0); }
+}
+
+@keyframes orbShakeRight {
+  0% { transform: rotate(0deg) translateX(0); }
+  25% { transform: rotate(28deg) translateX(14px); }
+  55% { transform: rotate(-12deg) translateX(-6px); }
+  80% { transform: rotate(6deg) translateX(2px); }
+  100% { transform: rotate(0deg) translateX(0); }
+}
+
+@keyframes cameraShakeHeavy {
+  0%, 100% { transform: translate(0, 0); }
+  12% { transform: translate(-10px, 6px); }
+  25% { transform: translate(10px, -8px); }
+  37% { transform: translate(-8px, -6px); }
+  50% { transform: translate(8px, 6px); }
+  62% { transform: translate(-6px, 4px); }
+  75% { transform: translate(6px, -4px); }
+  88% { transform: translate(-3px, 2px); }
+}
+
+@keyframes orbCrackViolent {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  20% { transform: translate(-6px, -3px) scale(1.06); }
+  40% { transform: translate(7px, 4px) scale(1.1); }
+  60% { transform: translate(-8px, 3px) scale(1.14); }
+  80% { transform: translate(8px, -5px) scale(1.18); }
+}
+
+@keyframes monsterRoarEscape {
+  0% {
+    transform: scale(1) translateX(0);
+    opacity: 1;
+  }
+  30% {
+    transform: scale(1.24) translateY(-10px);
+    filter: brightness(1.35);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(1.18) translateY(-6px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.7) translateX(52vw) translateY(-12vh) skewX(-16deg);
+    opacity: 0;
+  }
+}
+
+@keyframes shieldShatter {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.35);
+    filter: brightness(2.5);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+@keyframes slashCut {
+  0% {
+    transform: scaleX(0) rotate(-6deg);
+    opacity: 1;
+  }
+  40% {
+    transform: scaleX(1.1) rotate(-6deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1.2) rotate(-6deg);
+    opacity: 0;
+  }
+}
+
+@keyframes evoFlashBurst {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.5);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes fireworkBurst {
+  0% {
+    transform: translate(0, 0) scale(0.3) rotate(0deg);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--tx, 60px), var(--ty, -80px)) scale(1.15) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+@keyframes bannerSlideIn {
+  0% {
+    transform: translateY(-28px) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-float-idle {
+  animation: floatIdle 3.2s ease-in-out infinite;
+}
+
+.animate-breathe-ground {
+  animation: breatheGround 2.8s ease-in-out infinite;
+}
+
+.animate-diagonal-flash {
+  animation: diagonalFlash 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-speedlines {
+  animation: speedlinesSpin 0.85s ease-out forwards;
+}
+
+.animate-shockwave {
+  animation: shockwaveExpand 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-boss-cutin {
+  animation: bossCutInSlide 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-item-cutin {
+  animation: itemCutInSlide 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-urgent-edge {
+  animation: urgentEdgePulse 0.7s ease-in-out infinite;
+}
+
+.animate-heartbeat {
+  animation: heartbeatTimer 0.7s ease-in-out infinite;
+}
+
+.animate-orb-throw {
+  animation: orbThrowArc 0.55s cubic-bezier(0.25, 0.8, 0.35, 1) forwards;
+}
+
+.animate-impact-frame {
+  animation: impactFrameFlash 0.095s linear forwards;
+}
+
+.animate-absorb-beam {
+  animation: monsterAbsorbBeam 0.48s cubic-bezier(0.3, 0, 0.8, 0.2) forwards;
+}
+
+.animate-orb-shake-left {
+  animation: orbShakeLeft 0.52s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-orb-shake-right {
+  animation: orbShakeRight 0.52s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-camera-shake {
+  animation: cameraShakeHeavy 0.45s ease-in-out;
+}
+
+.animate-orb-crack {
+  animation: orbCrackViolent 0.42s ease-in-out forwards;
+}
+
+.animate-monster-escape {
+  animation: monsterRoarEscape 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-shield-shatter {
+  animation: shieldShatter 0.5s ease-out forwards;
+}
+
+.animate-slash-cut {
+  animation: slashCut 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-evo-burst {
+  animation: evoFlashBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes animeEqBar {
+  0%, 100% {
+    transform: scaleY(0.22);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-anime-eq {
+  transform-origin: bottom;
+  animation: animeEqBar var(--eq-dur, 0.7s) ease-in-out var(--eq-delay, 0s) infinite;
+}
+
+.animate-banner-in {
+  animation: bannerSlideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-idle,
+  .animate-breathe-ground,
+  .animate-urgent-edge,
+  .animate-heartbeat,
+  .animate-anime-eq {
+    animation: none;
+  }
+}

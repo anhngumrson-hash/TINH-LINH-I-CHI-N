@@ -1,0 +1,6 @@
+{
+  "name": "Tinh Linh Đại Chiến: Quiz Catcher",
+  "description": "Web Game giải đố Tiếng Anh Global Success bắt quái thú phong cách Anime 16:9 dành cho Laptop và Tivi, tích hợp Chơi Đơn, Chơi Nhóm 2 Đội, Monster Dex tiến hóa và âm thanh Web Audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
