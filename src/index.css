@@ -9,6 +9,12 @@
     --bg-surface: rgba(13, 20, 38, 0.82);
     --safe-x: clamp(20px, 4vw, 64px);
     --safe-y: clamp(16px, 4vh, 44px);
+
+    /* Disney 12 Principles — Standardized GPU Easing Curves */
+    --ease-out-snappy: cubic-bezier(0.0, 0.0, 0.2, 1);
+    --ease-in-exit: cubic-bezier(0.4, 0.0, 1, 1);
+    --ease-joy-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-anticipation: cubic-bezier(0.68, -0.55, 0.265, 1.55);
   }
 
   html,
@@ -64,8 +70,39 @@
 .tv-focusable:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px #f8fafc, 0 0 0 6px rgba(56, 189, 248, 0.85), 0 0 28px rgba(56, 189, 248, 0.55);
-  transform: translateY(-2px) scale(1.015);
+  transform: translateY(-3px) scale(1.015);
   z-index: 20;
+}
+
+/* Tactile Micro-Interaction (Principle 1 Squash & Principle 8 Secondary Action) */
+.btn-juice {
+  will-change: transform;
+  transition:
+    transform 170ms var(--ease-joy-bounce),
+    box-shadow 170ms var(--ease-out-snappy),
+    border-color 150ms var(--ease-out-snappy),
+    background-color 150ms var(--ease-out-snappy),
+    filter 150ms var(--ease-out-snappy);
+}
+
+.btn-juice:not(:disabled):hover {
+  transform: translateY(-3px) scale(1.012);
+}
+
+.btn-juice:not(:disabled):active {
+  transition-duration: 60ms;
+  transition-timing-function: var(--ease-out-snappy);
+  transform: translateY(0px) scale(0.96);
+}
+
+.btn-juice .juice-badge {
+  transition: transform 180ms var(--ease-joy-bounce);
+}
+
+.btn-juice:not(:disabled):hover .juice-badge,
+.btn-juice.tv-focus-active .juice-badge,
+.btn-juice:focus-visible .juice-badge {
+  transform: translateY(-2px) scale(1.12);
 }
 
 /* Glassmorphism Surface */
@@ -75,8 +112,92 @@
   border: 1px solid rgba(148, 163, 184, 0.22);
 }
 
-/* ==================== ANIME 60FPS KEYFRAMES ==================== */
+/* ==================== DISNEY 12 PRINCIPLES · 60FPS GPU KEYFRAMES ==================== */
 
+/* Principle 1 + 9 + 11 + 12: Monster Grounded Drop-In & Rarity-Timed Idle Appeal */
+@keyframes monsterDropIn {
+  0% {
+    transform: translateY(-110px) scaleX(0.85) scaleY(1.22);
+    opacity: 0;
+  }
+  42% {
+    transform: translateY(0px) scaleX(0.92) scaleY(1.1);
+    opacity: 1;
+  }
+  58% {
+    transform: translateY(3px) scaleX(1.22) scaleY(0.78);
+    opacity: 1;
+  }
+  78% {
+    transform: translateY(-6px) scaleX(0.95) scaleY(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0px) scaleX(1) scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes bossDropIn {
+  0% {
+    transform: translateY(-150px) scaleX(0.84) scaleY(1.25);
+    opacity: 0;
+  }
+  44% {
+    transform: translateY(0px) scaleX(0.94) scaleY(1.08);
+    opacity: 1;
+  }
+  62% {
+    transform: translateY(5px) scaleX(1.28) scaleY(0.74);
+    opacity: 1;
+  }
+  82% {
+    transform: translateY(-4px) scaleX(0.96) scaleY(1.05);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0px) scaleX(1) scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* Common (agile, light: 1.8s cycle) */
+@keyframes idleCommon {
+  0%, 100% {
+    transform: translateY(0px) scaleX(1) scaleY(1);
+  }
+  45% {
+    transform: translateY(-5px) scaleX(0.97) scaleY(1.045);
+  }
+  75% {
+    transform: translateY(1px) scaleX(1.03) scaleY(0.97);
+  }
+}
+
+/* Rare (ethereal levitation: 2.4s cycle) */
+@keyframes idleRare {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  35% {
+    transform: translateY(-11px) rotate(-1.4deg) scale(1.025);
+  }
+  70% {
+    transform: translateY(-4px) rotate(1.2deg) scale(0.99);
+  }
+}
+
+/* Legendary Boss (heavy, imposing: 3.2s cycle) */
+@keyframes idleBoss {
+  0%, 100% {
+    transform: translateY(0px) scaleX(1) scaleY(1);
+  }
+  50% {
+    transform: translateY(-7px) scaleX(0.975) scaleY(1.038);
+  }
+}
+
+/* Legacy helpers kept for Dex / Shop / Ready Orb */
 @keyframes floatIdle {
   0%, 100% {
     transform: translateY(0px) scale(1);
@@ -91,7 +212,49 @@
     transform: scaleY(1) scaleX(1);
   }
   50% {
-    transform: scaleY(1.035) scaleX(0.985);
+    transform: scaleY(1.038) scaleX(0.982);
+  }
+}
+
+/* Principle 5: Overlapping Action for Elemental Aura & Boss Shield */
+@keyframes auraLagPulse {
+  0%, 100% {
+    transform: scale(0.96) rotate(0deg);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.07) rotate(6deg);
+    opacity: 0.78;
+  }
+}
+
+@keyframes shieldLagFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-5px) scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes monsterHitRecoil {
+  0% {
+    transform: translateX(0) scaleX(1) scaleY(1);
+    filter: brightness(1);
+  }
+  25% {
+    transform: translateX(16px) scaleX(0.86) scaleY(1.12);
+    filter: brightness(2.4);
+  }
+  65% {
+    transform: translateX(-6px) scaleX(1.08) scaleY(0.92);
+    filter: brightness(1.15);
+  }
+  100% {
+    transform: translateX(0) scaleX(1) scaleY(1);
+    filter: brightness(1);
   }
 }
 
@@ -143,7 +306,7 @@
     opacity: 0.95;
   }
   100% {
-    transform: scale(2.4);
+    transform: scale(2.5);
     opacity: 0;
   }
 }
@@ -153,11 +316,11 @@
     transform: translateX(-100%) skewX(-8deg);
     opacity: 0;
   }
-  15% {
+  14% {
     transform: translateX(0%) skewX(-8deg);
     opacity: 1;
   }
-  82% {
+  84% {
     transform: translateX(0%) skewX(-8deg);
     opacity: 1;
   }
@@ -200,47 +363,91 @@
     transform: scale(1);
   }
   20% {
-    transform: scale(1.1);
+    transform: scale(1.12);
   }
   40% {
-    transform: scale(0.97);
+    transform: scale(0.96);
   }
   60% {
     transform: scale(1.07);
   }
 }
 
-/* 6-Beat Capture Sequence */
+/* ==================== 6-BEAT CAPTURE SEQUENCE (PRINCIPLES 1, 2, 7, 9, 10, 11) ==================== */
+
+/* Beat 1.5: 140ms Anticipation Pullback & Energy Charge before Throw */
+@keyframes orbAnticipation {
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+    filter: brightness(1);
+  }
+  55% {
+    transform: translate(-14px, 12px) scaleX(1.14) scaleY(0.84) rotate(-28deg);
+    filter: brightness(1.6) drop-shadow(0 0 18px rgba(56, 189, 248, 0.95));
+  }
+  100% {
+    transform: translate(-10px, 8px) scaleX(0.92) scaleY(1.12) rotate(-14deg);
+    filter: brightness(1.9) drop-shadow(0 0 24px rgba(125, 211, 252, 1));
+  }
+}
+
+/* Beat 2: True Parabolic Arc + Directional Stretch + Target Squash */
 @keyframes orbThrowArc {
   0% {
-    transform: translate(-34vw, 18vh) scale(0.75) rotate(0deg);
+    transform: translate(-34vw, 18vh) scaleX(0.82) scaleY(1.16) rotate(-20deg);
     opacity: 1;
   }
-  45% {
-    transform: translate(-12vw, -18vh) scale(1.1) rotate(240deg);
+  25% {
+    transform: translate(-24vw, -8vh) scaleX(1.16) scaleY(0.88) rotate(130deg);
+    opacity: 1;
+  }
+  52% {
+    transform: translate(-11vw, -20vh) scaleX(1.12) scaleY(0.92) rotate(290deg);
+    opacity: 1;
+  }
+  84% {
+    transform: translate(-2vw, -5vh) scaleX(0.92) scaleY(1.12) rotate(470deg);
     opacity: 1;
   }
   100% {
-    transform: translate(0vw, 0vh) scale(1) rotate(520deg);
+    transform: translate(0vw, 0vh) scaleX(1.18) scaleY(0.84) rotate(540deg);
     opacity: 1;
   }
 }
 
-@keyframes orbTrailFade {
+/* Motion Trail Ghost following the Parabolic Throw */
+@keyframes orbTrailGhost {
   0% {
-    opacity: 0.9;
-    transform: scale(1);
+    transform: translate(-34vw, 18vh) scale(0.68) rotate(-20deg);
+    opacity: 0.55;
+  }
+  25% {
+    transform: translate(-24vw, -8vh) scale(0.82) rotate(130deg);
+    opacity: 0.42;
+  }
+  52% {
+    transform: translate(-11vw, -20vh) scale(0.76) rotate(290deg);
+    opacity: 0.3;
+  }
+  84% {
+    transform: translate(-2vw, -5vh) scale(0.55) rotate(470deg);
+    opacity: 0.14;
   }
   100% {
+    transform: translate(0vw, 0vh) scale(0.35) rotate(540deg);
     opacity: 0;
-    transform: scale(0.2);
   }
 }
 
+/* Beat 3: ~75ms High-Contrast Anime Impact Frame + Hit-Stop Ring */
 @keyframes impactFrameFlash {
   0% {
-    opacity: 1;
-    filter: contrast(2.8) brightness(1.9);
+    opacity: 0.95;
+    filter: contrast(2.8) brightness(2);
+  }
+  45% {
+    opacity: 0.72;
+    filter: contrast(2.2) brightness(1.6);
   }
   100% {
     opacity: 0;
@@ -248,91 +455,142 @@
   }
 }
 
+@keyframes impactHitRing {
+  0% {
+    transform: scale(0.25);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+/* Beat 4: Monster Recoil -> Energy Beam Absorption */
 @keyframes monsterAbsorbBeam {
   0% {
     transform: scale(1) translateY(0);
     filter: brightness(1);
     opacity: 1;
   }
-  35% {
-    transform: scale(1.12, 0.85) translateY(-8px);
-    filter: brightness(4) saturate(0.2);
+  22% {
+    transform: scaleX(1.18) scaleY(0.82) translateY(-4px);
+    filter: brightness(3.8) saturate(0.2);
     opacity: 1;
   }
+  55% {
+    transform: scaleX(0.62) scaleY(1.38) translateY(-16px);
+    filter: brightness(5) saturate(0.1);
+    opacity: 0.92;
+  }
   100% {
-    transform: scale(0.05) translateY(20px);
+    transform: scale(0.05) translateY(18px);
     filter: brightness(6);
     opacity: 0;
   }
 }
 
+/* Beat 5: 3 Dramatic Orb Shakes (Solid Drawing: transform-origin bottom center) */
 @keyframes orbShakeLeft {
-  0% { transform: rotate(0deg) translateX(0); }
-  25% { transform: rotate(-28deg) translateX(-14px); }
-  55% { transform: rotate(12deg) translateX(6px); }
-  80% { transform: rotate(-6deg) translateX(-2px); }
-  100% { transform: rotate(0deg) translateX(0); }
+  0% { transform: rotate(0deg) scaleX(1) scaleY(1); }
+  22% { transform: rotate(-24deg) scaleX(1.06) scaleY(0.94); }
+  52% { transform: rotate(10deg) scaleX(0.97) scaleY(1.03); }
+  76% { transform: rotate(-5deg) scaleX(1.02) scaleY(0.98); }
+  100% { transform: rotate(0deg) scaleX(1) scaleY(1); }
 }
 
 @keyframes orbShakeRight {
-  0% { transform: rotate(0deg) translateX(0); }
-  25% { transform: rotate(28deg) translateX(14px); }
-  55% { transform: rotate(-12deg) translateX(-6px); }
-  80% { transform: rotate(6deg) translateX(2px); }
-  100% { transform: rotate(0deg) translateX(0); }
+  0% { transform: rotate(0deg) scaleX(1) scaleY(1); }
+  22% { transform: rotate(22deg) scaleX(1.06) scaleY(0.94); }
+  52% { transform: rotate(-10deg) scaleX(0.97) scaleY(1.03); }
+  76% { transform: rotate(4deg) scaleX(1.02) scaleY(0.98); }
+  100% { transform: rotate(0deg) scaleX(1) scaleY(1); }
+}
+
+@keyframes orbShakeFinal {
+  0% { transform: rotate(0deg) scaleX(1) scaleY(1); }
+  14% { transform: rotate(6deg) scaleX(1.05) scaleY(0.95); }
+  36% { transform: rotate(-20deg) scaleX(1.09) scaleY(0.91); }
+  62% { transform: rotate(12deg) scaleX(0.96) scaleY(1.04); }
+  82% { transform: rotate(-5deg) scaleX(1.02) scaleY(0.98); }
+  100% { transform: rotate(0deg) scaleX(1) scaleY(1); }
+}
+
+/* Beat 6: Lock Click Joy Pop! */
+@keyframes orbLockPop {
+  0% { transform: scale(1); }
+  25% { transform: scaleX(1.16) scaleY(0.84); }
+  58% { transform: translateY(-14px) scaleX(0.92) scaleY(1.22); }
+  82% { transform: translateY(2px) scaleX(1.06) scaleY(0.95); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+/* Heavy Boss Landing Thud (Camera Thud) */
+@keyframes cameraThud {
+  0%, 100% { transform: translateY(0); }
+  22% { transform: translateY(8px); }
+  48% { transform: translateY(-4px); }
+  72% { transform: translateY(3px); }
+  88% { transform: translateY(-1px); }
 }
 
 @keyframes cameraShakeHeavy {
   0%, 100% { transform: translate(0, 0); }
-  12% { transform: translate(-10px, 6px); }
-  25% { transform: translate(10px, -8px); }
-  37% { transform: translate(-8px, -6px); }
-  50% { transform: translate(8px, 6px); }
-  62% { transform: translate(-6px, 4px); }
-  75% { transform: translate(6px, -4px); }
-  88% { transform: translate(-3px, 2px); }
+  14% { transform: translate(-9px, 5px); }
+  28% { transform: translate(9px, -6px); }
+  44% { transform: translate(-7px, -4px); }
+  60% { transform: translate(7px, 4px); }
+  76% { transform: translate(-4px, 2px); }
+  90% { transform: translate(3px, -2px); }
 }
 
+/* Wrong Answer: Anticipation Swell (120ms) -> Violent Shatter */
 @keyframes orbCrackViolent {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  20% { transform: translate(-6px, -3px) scale(1.06); }
-  40% { transform: translate(7px, 4px) scale(1.1); }
-  60% { transform: translate(-8px, 3px) scale(1.14); }
-  80% { transform: translate(8px, -5px) scale(1.18); }
+  0% { transform: translate(0, 0) scale(1); }
+  26% { transform: translate(0, 2px) scaleX(1.18) scaleY(0.86); filter: brightness(1.35); }
+  45% { transform: translate(-6px, -4px) scale(1.14); }
+  64% { transform: translate(8px, 3px) scale(1.2); filter: brightness(1.8); }
+  84% { transform: translate(-8px, -3px) scale(1.26); }
+  100% { transform: translate(0, 0) scale(1.35); opacity: 0.25; }
 }
 
+/* Monster Crouch Anticipation (100ms) -> Roar -> Stretched Sprint Escape */
 @keyframes monsterRoarEscape {
   0% {
-    transform: scale(1) translateX(0);
+    transform: translateX(0) scaleX(1) scaleY(1);
     opacity: 1;
   }
-  30% {
-    transform: scale(1.24) translateY(-10px);
+  16% {
+    transform: translateY(6px) scaleX(1.18) scaleY(0.8);
+    opacity: 1;
+  }
+  38% {
+    transform: translateY(-10px) scaleX(0.94) scaleY(1.22);
     filter: brightness(1.35);
     opacity: 1;
   }
-  55% {
-    transform: scale(1.18) translateY(-6px);
+  58% {
+    transform: translateX(-16px) translateY(-4px) scaleX(1.12) scaleY(0.92);
     opacity: 1;
   }
   100% {
-    transform: scale(0.7) translateX(52vw) translateY(-12vh) skewX(-16deg);
+    transform: translateX(54vw) translateY(-10vh) scaleX(1.26) scaleY(0.84) skewX(-18deg);
     opacity: 0;
   }
 }
 
 @keyframes shieldShatter {
   0% {
-    transform: scale(1);
+    transform: scale(0.9);
     opacity: 1;
   }
-  40% {
-    transform: scale(1.35);
-    filter: brightness(2.5);
-    opacity: 0.9;
+  35% {
+    transform: scale(1.38);
+    filter: brightness(2.6);
+    opacity: 0.95;
   }
   100% {
-    transform: scale(1.8);
+    transform: scale(1.9);
     opacity: 0;
   }
 }
@@ -343,47 +601,112 @@
     opacity: 1;
   }
   40% {
-    transform: scaleX(1.1) rotate(-6deg);
+    transform: scaleX(1.12) rotate(-6deg);
     opacity: 1;
   }
   100% {
-    transform: scaleX(1.2) rotate(-6deg);
+    transform: scaleX(1.22) rotate(-6deg);
     opacity: 0;
   }
 }
 
-@keyframes evoFlashBurst {
-  0% {
-    transform: scale(0.5);
-    opacity: 0;
-  }
-  35% {
-    transform: scale(1.5);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(2.2);
-    opacity: 0;
-  }
-}
+/* ==================== STRAIGHT-AHEAD PARTICLES & FLOATING REWARDS ==================== */
 
 @keyframes fireworkBurst {
   0% {
-    transform: translate(0, 0) scale(0.3) rotate(0deg);
+    transform: translate(0, 0) scale(0.25) rotate(0deg);
     opacity: 1;
   }
-  70% {
+  30% {
+    transform: translate(calc(var(--tx, 60px) * 0.55), calc(var(--ty, -80px) * 0.72 - 18px)) scale(1.15) rotate(95deg);
+    opacity: 1;
+  }
+  72% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(var(--tx, 60px), calc(var(--ty, -80px) + 28px)) scale(0.4) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+@keyframes shardArcOut {
+  0% {
+    transform: translate(0, 0) scale(1.1) rotate(0deg);
+    opacity: 1;
+  }
+  42% {
+    transform: translate(calc(var(--tx, 60px) * 0.55), calc(var(--ty, -50px) - 24px)) scale(1) rotate(110deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(var(--tx, 60px), calc(var(--ty, -50px) + 56px)) scale(0.25) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+@keyframes floatingRewardRise {
+  0% {
+    transform: translateY(16px) scale(0.55);
+    opacity: 0;
+  }
+  24% {
+    transform: translateY(-14px) scale(1.18);
+    opacity: 1;
+  }
+  44% {
+    transform: translateY(-24px) scale(1);
     opacity: 1;
   }
   100% {
-    transform: translate(var(--tx, 60px), var(--ty, -80px)) scale(1.15) rotate(180deg);
+    transform: translateY(-76px) scale(0.92);
     opacity: 0;
   }
+}
+
+/* ==================== OVERLAPPING UI, STAGGER & MICRO-INTERACTIONS ==================== */
+
+@keyframes questionSlideUp {
+  0% {
+    transform: translateY(14px) scale(0.985);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes optionStaggerIn {
+  0% {
+    transform: translateY(14px) scale(0.95);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes answerHeadShake {
+  0%, 100% { transform: translateX(0); }
+  16% { transform: translateX(-10px); }
+  34% { transform: translateX(9px); }
+  52% { transform: translateX(-7px); }
+  70% { transform: translateX(5px); }
+  86% { transform: translateX(-2px); }
+}
+
+@keyframes comboFlarePop {
+  0% { transform: scale(1); }
+  38% { transform: scale(1.32); filter: brightness(1.4); }
+  72% { transform: scale(0.96); }
+  100% { transform: scale(1.08); }
 }
 
 @keyframes bannerSlideIn {
   0% {
-    transform: translateY(-28px) scale(0.92);
+    transform: translateY(-20px) scale(0.9);
     opacity: 0;
   }
   100% {
@@ -392,84 +715,85 @@
   }
 }
 
-.animate-float-idle {
-  animation: floatIdle 3.2s ease-in-out infinite;
+@keyframes victoryBannerJoy {
+  0% {
+    transform: translateY(28px) scale(0.8);
+    opacity: 0;
+  }
+  58% {
+    transform: translateY(-4px) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
 }
 
-.animate-breathe-ground {
-  animation: breatheGround 2.8s ease-in-out infinite;
+/* ==================== EVOLUTION SPECTACLE (PRINCIPLES 2, 6, 10) ==================== */
+
+@keyframes evoChargeSpin {
+  0% {
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1);
+  }
+  26% {
+    transform: scale(0.76) rotate(-14deg);
+    filter: brightness(1.5);
+  }
+  65% {
+    transform: scale(0.94) rotate(220deg);
+    filter: brightness(2.8) drop-shadow(0 0 28px #ffffff);
+  }
+  100% {
+    transform: scale(0.45) rotate(720deg);
+    filter: brightness(5) drop-shadow(0 0 42px #fde047);
+  }
 }
 
-.animate-diagonal-flash {
-  animation: diagonalFlash 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@keyframes evoFlashBurst {
+  0% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+  32% {
+    transform: scale(1.65);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
 }
 
-.animate-speedlines {
-  animation: speedlinesSpin 0.85s ease-out forwards;
+@keyframes evoRevealOvershoot {
+  0% {
+    transform: scale(0.32);
+    filter: brightness(3.5);
+    opacity: 0;
+  }
+  48% {
+    transform: scale(1.24);
+    filter: brightness(1.25);
+    opacity: 1;
+  }
+  76% {
+    transform: scale(0.96);
+    filter: brightness(1.05);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+    opacity: 1;
+  }
 }
 
-.animate-shockwave {
-  animation: shockwaveExpand 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-boss-cutin {
-  animation: bossCutInSlide 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-item-cutin {
-  animation: itemCutInSlide 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-urgent-edge {
-  animation: urgentEdgePulse 0.7s ease-in-out infinite;
-}
-
-.animate-heartbeat {
-  animation: heartbeatTimer 0.7s ease-in-out infinite;
-}
-
-.animate-orb-throw {
-  animation: orbThrowArc 0.55s cubic-bezier(0.25, 0.8, 0.35, 1) forwards;
-}
-
-.animate-impact-frame {
-  animation: impactFrameFlash 0.095s linear forwards;
-}
-
-.animate-absorb-beam {
-  animation: monsterAbsorbBeam 0.48s cubic-bezier(0.3, 0, 0.8, 0.2) forwards;
-}
-
-.animate-orb-shake-left {
-  animation: orbShakeLeft 0.52s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-orb-shake-right {
-  animation: orbShakeRight 0.52s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-camera-shake {
-  animation: cameraShakeHeavy 0.45s ease-in-out;
-}
-
-.animate-orb-crack {
-  animation: orbCrackViolent 0.42s ease-in-out forwards;
-}
-
-.animate-monster-escape {
-  animation: monsterRoarEscape 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.animate-shield-shatter {
-  animation: shieldShatter 0.5s ease-out forwards;
-}
-
-.animate-slash-cut {
-  animation: slashCut 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-evo-burst {
-  animation: evoFlashBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@keyframes npcHappyHop {
+  0%, 100% { transform: translateY(0) scaleX(1) scaleY(1); }
+  25% { transform: translateY(2px) scaleX(1.08) scaleY(0.92); }
+  55% { transform: translateY(-12px) scaleX(0.95) scaleY(1.06); }
+  80% { transform: translateY(2px) scaleX(1.04) scaleY(0.96); }
 }
 
 @keyframes animeEqBar {
@@ -481,21 +805,238 @@
   }
 }
 
+/* ==================== ANIMATION UTILITY CLASSES ==================== */
+
+.origin-monster {
+  transform-origin: bottom center;
+}
+
+.origin-orb {
+  transform-origin: bottom center;
+}
+
+.animate-monster-drop {
+  transform-origin: bottom center;
+  animation: monsterDropIn 0.54s var(--ease-out-snappy) forwards;
+}
+
+.animate-boss-drop {
+  transform-origin: bottom center;
+  animation: bossDropIn 0.68s var(--ease-out-snappy) forwards;
+}
+
+.animate-idle-common {
+  transform-origin: bottom center;
+  animation: idleCommon 1.8s ease-in-out infinite;
+}
+
+.animate-idle-rare {
+  transform-origin: bottom center;
+  animation: idleRare 2.4s ease-in-out infinite;
+}
+
+.animate-idle-boss {
+  transform-origin: bottom center;
+  animation: idleBoss 3.2s ease-in-out infinite;
+}
+
+.animate-float-idle {
+  animation: floatIdle 3.0s ease-in-out infinite;
+}
+
+.animate-breathe-ground {
+  transform-origin: bottom center;
+  animation: breatheGround 2.6s ease-in-out infinite;
+}
+
+.animate-aura-lag {
+  animation: auraLagPulse 2.6s ease-in-out 0.35s infinite;
+}
+
+.animate-shield-lag {
+  animation: shieldLagFloat 2.8s ease-in-out 0.3s infinite;
+}
+
+.animate-monster-recoil {
+  transform-origin: bottom center;
+  animation: monsterHitRecoil 0.34s var(--ease-out-snappy) forwards;
+}
+
+.animate-diagonal-flash {
+  animation: diagonalFlash 0.52s var(--ease-out-snappy) forwards;
+}
+
+.animate-speedlines {
+  animation: speedlinesSpin 0.82s var(--ease-out-snappy) forwards;
+}
+
+.animate-shockwave {
+  animation: shockwaveExpand 0.65s var(--ease-out-snappy) forwards;
+}
+
+.animate-boss-cutin {
+  animation: bossCutInSlide 1.2s var(--ease-out-snappy) forwards;
+}
+
+.animate-item-cutin {
+  animation: itemCutInSlide 0.55s var(--ease-out-snappy) forwards;
+}
+
+.animate-urgent-edge {
+  animation: urgentEdgePulse 0.7s ease-in-out infinite;
+}
+
+.animate-heartbeat {
+  animation: heartbeatTimer 0.7s ease-in-out infinite;
+}
+
+.animate-orb-anticipation {
+  transform-origin: center center;
+  animation: orbAnticipation 0.24s var(--ease-anticipation) forwards;
+}
+
+.animate-orb-throw {
+  animation: orbThrowArc 0.54s cubic-bezier(0.22, 0.78, 0.32, 1) forwards;
+}
+
+.animate-orb-trail {
+  animation: orbTrailGhost 0.54s cubic-bezier(0.22, 0.78, 0.32, 1) var(--trail-delay, 0ms) forwards;
+}
+
+.animate-impact-frame {
+  animation: impactFrameFlash 0.085s var(--ease-out-snappy) forwards;
+}
+
+.animate-impact-ring {
+  animation: impactHitRing 0.28s var(--ease-out-snappy) forwards;
+}
+
+.animate-absorb-beam {
+  transform-origin: bottom center;
+  animation: monsterAbsorbBeam 0.48s var(--ease-in-exit) forwards;
+}
+
+.animate-orb-shake-left {
+  transform-origin: bottom center;
+  animation: orbShakeLeft 0.52s var(--ease-out-snappy);
+}
+
+.animate-orb-shake-right {
+  transform-origin: bottom center;
+  animation: orbShakeRight 0.52s var(--ease-out-snappy);
+}
+
+.animate-orb-shake-final {
+  transform-origin: bottom center;
+  animation: orbShakeFinal 0.56s var(--ease-out-snappy);
+}
+
+.animate-orb-lock-pop {
+  transform-origin: bottom center;
+  animation: orbLockPop 0.52s var(--ease-joy-bounce) forwards;
+}
+
+.animate-camera-thud {
+  animation: cameraThud 0.38s var(--ease-out-snappy);
+}
+
+.animate-camera-shake {
+  animation: cameraShakeHeavy 0.42s var(--ease-out-snappy);
+}
+
+.animate-orb-crack {
+  transform-origin: center center;
+  animation: orbCrackViolent 0.44s var(--ease-anticipation) forwards;
+}
+
+.animate-monster-escape {
+  transform-origin: bottom center;
+  animation: monsterRoarEscape 0.85s var(--ease-out-snappy) forwards;
+}
+
+.animate-shield-shatter {
+  animation: shieldShatter 0.48s var(--ease-out-snappy) forwards;
+}
+
+.animate-slash-cut {
+  animation: slashCut 0.42s var(--ease-out-snappy) forwards;
+}
+
+.animate-question-in {
+  animation: questionSlideUp 0.28s var(--ease-joy-bounce) both;
+}
+
+.animate-option-stagger {
+  animation: optionStaggerIn 0.3s var(--ease-joy-bounce) var(--stagger-delay, 0ms) both;
+}
+
+.animate-answer-headshake {
+  animation: answerHeadShake 0.32s var(--ease-out-snappy);
+}
+
+.animate-combo-pop {
+  animation: comboFlarePop 0.38s var(--ease-joy-bounce);
+}
+
+.animate-floating-reward {
+  animation: floatingRewardRise 1.05s var(--ease-joy-bounce) var(--float-delay, 0ms) forwards;
+}
+
+.animate-banner-in {
+  animation: bannerSlideIn 0.32s var(--ease-joy-bounce) forwards;
+}
+
+.animate-victory-banner {
+  animation: victoryBannerJoy 0.46s var(--ease-joy-bounce) forwards;
+}
+
+.animate-evo-charge {
+  animation: evoChargeSpin 0.72s cubic-bezier(0.55, 0.055, 0.675, 0.19) forwards;
+}
+
+.animate-evo-burst {
+  animation: evoFlashBurst 0.9s var(--ease-out-snappy) forwards;
+}
+
+.animate-evo-reveal {
+  animation: evoRevealOvershoot 0.72s var(--ease-joy-bounce) forwards;
+}
+
+.animate-npc-hop {
+  transform-origin: bottom center;
+  animation: npcHappyHop 0.48s var(--ease-joy-bounce);
+}
+
 .animate-anime-eq {
   transform-origin: bottom;
   animation: animeEqBar var(--eq-dur, 0.7s) ease-in-out var(--eq-delay, 0s) infinite;
 }
 
-.animate-banner-in {
-  animation: bannerSlideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
+/* Accessibility: Honor Reduced Motion Preference */
 @media (prefers-reduced-motion: reduce) {
+  .animate-monster-drop,
+  .animate-boss-drop,
+  .animate-idle-common,
+  .animate-idle-rare,
+  .animate-idle-boss,
   .animate-float-idle,
   .animate-breathe-ground,
+  .animate-aura-lag,
+  .animate-shield-lag,
   .animate-urgent-edge,
   .animate-heartbeat,
+  .animate-camera-thud,
+  .animate-camera-shake,
+  .animate-answer-headshake,
+  .animate-question-in,
+  .animate-option-stagger,
   .animate-anime-eq {
-    animation: none;
+    animation: none !important;
+  }
+
+  .btn-juice,
+  .btn-juice .juice-badge {
+    transition: none !important;
+    transform: none !important;
   }
 }

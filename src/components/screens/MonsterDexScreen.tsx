@@ -27,7 +27,8 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
 }) => {
   const [regionFilter, setRegionFilter] = useState<'all' | RegionId>('all');
   const [selectedId, setSelectedId] = useState<string>(MONSTERS[0].id);
-  const [evolvingFlash, setEvolvingFlash] = useState(false);
+  const [evoStage, setEvoStage] = useState<'idle' | 'charge' | 'flash' | 'reveal'>('idle');
+  const [evoBannerText, setEvoBannerText] = useState<string | null>(null);
 
   const filteredMonsters = useMemo(
     () =>
@@ -44,19 +45,44 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
   const isEvolved = Boolean(record?.evolved);
   const elMeta = ELEMENT_META[selectedMonster.element];
   const regionInfo = REGION_MAP[selectedMonster.regionId];
-  const canEvolve = isCaptured && !isEvolved && save.gold >= selectedMonster.evolutionCost;
+  const canEvolve =
+    isCaptured && !isEvolved && save.gold >= selectedMonster.evolutionCost && evoStage === 'idle';
 
   const totalCaptured = Object.keys(save.captured).length;
   const totalEvolved = Object.values(save.captured).filter((r) => r.evolved).length;
 
   const handleEvolve = () => {
     if (!canEvolve) return;
-    const ok = onEvolveMonster(selectedMonster);
-    if (ok) {
-      audioEngine.playSfx('evolve');
-      setEvolvingFlash(true);
-      window.setTimeout(() => setEvolvingFlash(false), 950);
-    }
+    const targetMonster = selectedMonster;
+    audioEngine.playSfx('evolve');
+
+    // Beat 1: Shrink anticipation -> accelerating Slow-In spin (720ms)
+    setEvoStage('charge');
+    setEvoBannerText(null);
+
+    // Beat 2: Peak white flash + commit evolution swap right at apex!
+    window.setTimeout(() => {
+      const ok = onEvolveMonster(targetMonster);
+      if (!ok) {
+        setEvoStage('idle');
+        return;
+      }
+      setEvoStage('flash');
+    }, 680);
+
+    // Beat 3: Evolved form bursts out with overshoot (scale 1.24 -> 1.0) + radial sparks!
+    window.setTimeout(() => {
+      setEvoStage('reveal');
+      setEvoBannerText(`TIẾN HÓA THÀNH CÔNG: ${targetMonster.evolvedName}!`);
+    }, 1020);
+
+    window.setTimeout(() => {
+      setEvoStage('idle');
+    }, 1900);
+
+    window.setTimeout(() => {
+      setEvoBannerText(null);
+    }, 3200);
   };
 
   return (
@@ -148,7 +174,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                         borderColor: isSelected ? meta.color : undefined,
                         boxShadow: isSelected ? `0 0 0 2px #f8fafc, 0 0 20px ${meta.glow}` : undefined,
                       }}
-                      className={`tv-focusable clip-angled-sm flex flex-col items-center justify-between p-2.5 text-center transition-all cursor-pointer border ${
+                      className={`tv-focusable btn-juice clip-angled-sm flex flex-col items-center justify-between p-2.5 text-center cursor-pointer border ${
                         isSelected
                           ? 'bg-slate-800/95'
                           : 'bg-slate-900/78 border-slate-700/60 hover:bg-slate-800/85'
@@ -158,7 +184,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                         <span style={{ color: meta.color }}>
                           {evo ? 'Bậc 2' : caught ? 'Đã bắt' : 'Ẩn'}
                         </span>
-                        <span className="text-amber-300">★{m.stars}</span>
+                        <span className="juice-badge text-amber-300">★{m.stars}</span>
                       </div>
                       <MonsterArtwork
                         monster={m}
@@ -178,10 +204,36 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
 
             {/* Right 5 Cols: Large Animated Showcase + Lore + Evolution */}
             <div className="col-span-5 anime-glass clip-angled relative flex flex-col justify-between p-6 min-h-0 overflow-hidden">
-              {/* Evolution Flash Burst Overlay */}
-              {evolvingFlash && (
-                <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-white/80">
-                  <div className="animate-evo-burst h-72 w-72 rounded-full bg-gradient-to-tr from-amber-300 via-white to-sky-300 blur-xl" />
+              {/* Evolution Peak Flash Burst Overlay */}
+              {evoStage === 'flash' && (
+                <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-white/90">
+                  <div className="animate-evo-burst h-80 w-80 rounded-full bg-gradient-to-tr from-amber-300 via-white to-sky-300 blur-xl" />
+                </div>
+              )}
+
+              {/* Evolution Radiant Reveal Sparks */}
+              {evoStage === 'reveal' && (
+                <div className="pointer-events-none absolute left-1/2 top-[44%] z-30 -translate-x-1/2 -translate-y-1/2">
+                  {Array.from({ length: 16 }, (_, i) => {
+                    const angle = (i / 16) * Math.PI * 2;
+                    const dist = 88 + (i % 3) * 34;
+                    const color = ['#fde047', '#38bdf8', '#f472b6', '#ffffff'][i % 4];
+                    return (
+                      <span
+                        key={i}
+                        className="absolute block h-2.5 w-2.5 rotate-45 rounded-[2px]"
+                        style={
+                          {
+                            backgroundColor: color,
+                            boxShadow: `0 0 14px ${color}`,
+                            '--tx': `${Math.round(Math.cos(angle) * dist)}px`,
+                            '--ty': `${Math.round(Math.sin(angle) * dist)}px`,
+                            animation: `fireworkBurst 0.85s cubic-bezier(0.34, 1.56, 0.64, 1) ${(i % 4) * 35}ms forwards`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    );
+                  })}
                 </div>
               )}
 
@@ -220,9 +272,31 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                 </div>
               </div>
 
-              {/* Large Animated Monster Display */}
+              {/* Large Animated Monster Display (Evolution Charge Spin -> Overshoot Reveal -> Rarity Idle) */}
               <div className="relative flex flex-1 items-center justify-center min-h-0 py-2">
-                <div className="animate-float-idle">
+                {evoStage === 'charge' && (
+                  <div className="pointer-events-none absolute h-56 w-56 rounded-full bg-gradient-to-tr from-amber-300/35 via-white/50 to-sky-300/35 blur-2xl animate-pulse" />
+                )}
+                {evoStage === 'reveal' && (
+                  <div
+                    className="animate-shockwave pointer-events-none absolute h-44 w-44 rounded-full border-4"
+                    style={{ borderColor: elMeta.color }}
+                  />
+                )}
+                <div
+                  key={`${selectedMonster.id}-${evoStage}`}
+                  className={
+                    evoStage === 'charge'
+                      ? 'animate-evo-charge'
+                      : evoStage === 'reveal'
+                        ? 'animate-evo-reveal'
+                        : selectedMonster.rarity === 'legendary'
+                          ? 'animate-idle-boss'
+                          : selectedMonster.rarity === 'rare'
+                            ? 'animate-idle-rare'
+                            : 'animate-idle-common'
+                  }
+                >
                   <MonsterArtwork
                     monster={selectedMonster}
                     evolved={isEvolved}
@@ -231,6 +305,14 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                     className="h-48 w-48 xl:h-56 xl:w-56"
                   />
                 </div>
+
+                {evoBannerText && (
+                  <div className="animate-victory-banner pointer-events-none absolute bottom-1 inset-x-2 flex justify-center">
+                    <span className="rounded-lg bg-amber-400/95 px-4 py-1.5 font-display text-xs xl:text-sm font-black text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.85)]">
+                      {evoBannerText}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Lore & Capture Info + Evolution Action */}
@@ -264,14 +346,18 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                       type="button"
                       disabled={!canEvolve}
                       onClick={handleEvolve}
-                      className={`tv-focusable clip-angled-sm flex w-full items-center justify-center gap-3 py-3.5 px-5 text-base xl:text-lg font-black transition-all whitespace-nowrap cursor-pointer ${
+                      className={`tv-focusable btn-juice clip-angled-sm flex w-full items-center justify-center gap-3 py-3.5 px-5 text-base xl:text-lg font-black whitespace-nowrap cursor-pointer ${
                         canEvolve
                           ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:brightness-110'
                           : 'bg-slate-800/80 text-slate-400 border border-slate-700 cursor-not-allowed'
                       }`}
                     >
-                      <Sparkles className="h-5 w-5" />
-                      <span>Tiến Hóa → {selectedMonster.evolvedName}</span>
+                      <Sparkles className="juice-badge h-5 w-5" />
+                      <span>
+                        {evoStage !== 'idle'
+                          ? 'Đang Tiến Hóa...'
+                          : `Tiến Hóa → ${selectedMonster.evolvedName}`}
+                      </span>
                       <span className="flex items-center gap-1 font-display text-sm tabular-nums">
                         <Coins className="h-4 w-4" />
                         {selectedMonster.evolutionCost}

@@ -28,6 +28,8 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     'Chào mừng Huấn Luyện Viên đến Quầy Trang Bị Tinh Linh! Hôm nay bạn muốn chuẩn bị vật phẩm nào cho chuyến đi săn?'
   );
   const [npcMood, setNpcMood] = useState<'idle' | 'happy' | 'poor'>('idle');
+  const [hopKey, setHopKey] = useState(0);
+  const [lastBought, setLastBought] = useState<{ id: ShopItemId; key: number } | null>(null);
 
   const getOwnedCount = (id: ShopItemId): number => {
     if (id === 'orb') return save.inventory.orbs;
@@ -48,6 +50,8 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       audioEngine.playSfx('buy');
       setNpcMood('happy');
       setNpcDialogue(npcLine);
+      setHopKey((k) => k + 1);
+      setLastBought({ id, key: Date.now() });
     }
   };
 
@@ -94,7 +98,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 <h2 className="font-display text-2xl font-black text-white mt-0.5">Hana</h2>
               </div>
 
-              <div className="animate-breathe-ground flex items-center justify-center my-1">
+              <div
+                key={hopKey}
+                className={`${hopKey > 0 ? 'animate-npc-hop' : 'animate-breathe-ground'} flex items-center justify-center my-1`}
+              >
                 <ShopNpcPortrait mood={npcMood} className="h-56 w-48 xl:h-64 xl:w-56" />
               </div>
 
@@ -115,8 +122,16 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="anime-glass clip-angled flex flex-col justify-between p-5 xl:p-6 border border-slate-700/60"
+                    className="anime-glass clip-angled relative flex flex-col justify-between p-5 xl:p-6 border border-slate-700/60"
                   >
+                    {lastBought && lastBought.id === item.id && (
+                      <span
+                        key={lastBought.key}
+                        className="animate-floating-reward pointer-events-none absolute right-6 top-4 font-display text-lg font-black text-emerald-300 drop-shadow-[0_2px_12px_rgba(16,185,129,0.9)]"
+                      >
+                        +1 Vật phẩm!
+                      </span>
+                    )}
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex items-center gap-4">
                         <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-slate-950/80 border border-slate-700">
@@ -147,14 +162,14 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => handleBuy(item.id, item.price, item.npcLine)}
-                      className={`tv-focusable clip-angled-sm flex w-full items-center justify-between px-5 py-3.5 text-base font-black transition-all cursor-pointer whitespace-nowrap ${
+                      className={`tv-focusable btn-juice clip-angled-sm flex w-full items-center justify-between px-5 py-3.5 text-base font-black cursor-pointer whitespace-nowrap ${
                         canAfford
                           ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 hover:brightness-110'
                           : 'bg-slate-800/80 text-slate-400 border border-slate-700'
                       }`}
                     >
                       <span className="flex items-center gap-2">
-                        <ShoppingBag className="h-4 w-4" />
+                        <ShoppingBag className="juice-badge h-4 w-4" />
                         <span>Mua Ngay</span>
                       </span>
                       <span className="flex items-center gap-1.5 font-display tabular-nums">

@@ -37,7 +37,11 @@ import {
 import { CaptureOrbSprite, ItemSprite, TrainerAvatarSprite } from '../art/AnimeUiSprites';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
-import { BattleVfxLayer, CircularEnergyTimer } from '../battle/BattleVfxLayer';
+import {
+  BattleVfxLayer,
+  CircularEnergyTimer,
+  FloatingRewardItem,
+} from '../battle/BattleVfxLayer';
 import { FormattedQuestion } from '../battle/FormattedQuestion';
 import {
   ListeningPlayerBar,
@@ -137,6 +141,14 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [stasisTriggeredNotice, setStasisTriggeredNotice] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
+  // Disney 12 Principles — Game Juice Animation States
+  const [encounterAnimKey, setEncounterAnimKey] = useState<number>(1);
+  const [questionAnimKey, setQuestionAnimKey] = useState<number>(1);
+  const [bossLandingThud, setBossLandingThud] = useState<boolean>(false);
+  const [hoveredOptionIdx, setHoveredOptionIdx] = useState<number | null>(null);
+  const [comboPopKey, setComboPopKey] = useState<number>(0);
+  const [floatingRewards, setFloatingRewards] = useState<FloatingRewardItem[]>([]);
+
   // Reading & Listening States
   const [groupMeta, setGroupMeta] = useState<{
     position?: number;
@@ -174,6 +186,23 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     timersRef.current.push(id);
     return id;
   }, []);
+
+  const pushFloatingRewards = useCallback(
+    (items: Array<Omit<FloatingRewardItem, 'id'>>) => {
+      const stamp = Date.now();
+      const created: FloatingRewardItem[] = items.map((item, i) => ({
+        ...item,
+        id: `${stamp}_${i}`,
+      }));
+      setFloatingRewards(created);
+      schedule(() => {
+        setFloatingRewards((prev) =>
+          prev.filter((p) => !created.some((c) => c.id === p.id))
+        );
+      }, 1400);
+    },
+    [schedule]
+  );
 
   const activeRegionInfo = REGION_MAP[monster.regionId] ?? REGION_MAP.forest;
   const elMeta = ELEMENT_META[monster.element];
@@ -304,6 +333,11 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       kind: drawn.groupKind,
     });
     setReadingPrepPaused(shouldPauseForReading);
+    setEncounterAnimKey((k) => k + 1);
+    setQuestionAnimKey((k) => k + 1);
+    setHoveredOptionIdx(null);
+    setFloatingRewards([]);
+    setBossLandingThud(false);
     onQuestionDrawn();
     setShieldsLeft(rolled.shieldLayers);
     setTimeLeft(limit);
@@ -320,13 +354,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     audioEngine.playSfx('encounter');
 
     if (rolled.rarity === 'legendary') {
+      // Heavy Boss landing camera thud synced with bossDropIn impact frame
+      schedule(() => {
+        setBossLandingThud(true);
+      }, 280);
+      schedule(() => {
+        setBossLandingThud(false);
+      }, 680);
       schedule(() => {
         setPhase('BOSS_CUTIN');
         audioEngine.playSfx('boss_cutin');
-      }, 650);
+      }, 680);
       schedule(() => {
         setPhase('QUESTION');
-      }, 1900);
+      }, 1920);
     } else {
       schedule(() => {
         setPhase('QUESTION');
@@ -394,6 +435,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         kind: drawn.groupKind,
       });
       setReadingPrepPaused(shouldPauseForReading);
+      setQuestionAnimKey((k) => k + 1);
+      setHoveredOptionIdx(null);
       onQuestionDrawn();
       setTimeLeft(limit);
       setMaxTime(limit);
@@ -588,9 +631,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         setShieldsLeft(remaining);
         setPhase('SHIELD_BREAK');
         audioEngine.playSfx('shield_break');
+        setComboPopKey((k) => k + 1);
 
+        let comboNow = 1;
         if (mode === 'solo') {
           const nextCombo = soloCombo + 1;
+          comboNow = nextCombo;
           setSoloCombo(nextCombo);
           onRecordAnswerStat(true, nextCombo);
         } else if (partyMatchRef.current) {
@@ -601,10 +647,24 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           ];
           const t = teams[cur.activeTeamIndex];
           t.combo += 1;
+          comboNow = t.combo;
           t.correctCount += 1;
           t.score += 75;
           onUpdatePartyMatch({ ...cur, teams });
         }
+
+        const shieldFloaters: Array<Omit<FloatingRewardItem, 'id'>> = [
+          { text: 'PHÁ KHIÊN!', tone: 'shield', offsetX: 0, delayMs: 0 },
+        ];
+        if (comboNow >= 2) {
+          shieldFloaters.push({
+            text: `COMBO x${comboNow}!`,
+            tone: 'combo',
+            offsetX: 96,
+            delayMs: 110,
+          });
+        }
+        pushFloatingRewards(shieldFloaters);
 
         schedule(() => {
           loadNextQuestionForSameMonster(true);
@@ -616,9 +676,11 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       const isNewCatch = !save.captured[monster.id];
       let earnedGold = 0;
       let earnedScore = monster.scoreReward;
+      let nextComboValue = 1;
 
       if (mode === 'solo') {
         const nextCombo = soloCombo + 1;
+        nextComboValue = nextCombo;
         setSoloCombo(nextCombo);
         const comboMult = 1 + Math.min(1.5, (nextCombo - 1) * 0.2);
         const rarityMult = monster.rarity === 'rare' ? 2 : 1;
@@ -634,6 +696,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         ];
         const t = teams[cur.activeTeamIndex];
         t.combo += 1;
+        nextComboValue = t.combo;
         t.correctCount += 1;
         t.capturedCount += 1;
         const comboBonus = Math.min(150, (t.combo - 1) * 30);
@@ -642,42 +705,61 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         onUpdatePartyMatch({ ...cur, teams });
       }
 
+      setComboPopKey((k) => k + 1);
       setLastReward({ gold: earnedGold, score: earnedScore, isNew: isNewCatch });
 
-      // Beat 1: Answer Emerald Glow
+      // Beat 1: Answer Emerald Glow + Orb 140ms Anticipation Pullback
       setPhase('ANSWER_RIGHT');
-      // Beat 2: Parabolic Orb Throw
+      // Beat 2: Parabolic Orb Throw + Motion Trail Ghosts
       schedule(() => {
         setPhase('THROW_ARC');
         audioEngine.playSfx('throw');
-      }, 340);
-      // Beat 3: ~80ms High-Contrast Impact Frame
+      }, 310);
+      // Beat 3: ~80ms High-Contrast Impact Frame + Hit-Stop Ring
       schedule(() => {
         setPhase('IMPACT');
         audioEngine.playSfx('impact');
-      }, 880);
+      }, 850);
       // Beat 4: Beam Absorption + Stage Zoom 1.15x
       schedule(() => {
         setPhase('ABSORB_ZOOM');
-      }, 980);
-      // Beat 5: 3 Dramatic Orb Shakes with Ascending Pitch
+      }, 945);
+      // Beat 5: 3 Dramatic Orb Shakes with Distinct Suspense Pauses (~380ms & ~420ms gaps)
       schedule(() => {
         setPhase('SHAKE_1');
         audioEngine.playSfx('shake', 0);
-      }, 1520);
+      }, 1480);
       schedule(() => {
         setPhase('SHAKE_2');
         audioEngine.playSfx('shake', 1);
-      }, 2180);
+      }, 2240);
       schedule(() => {
         setPhase('SHAKE_3');
         audioEngine.playSfx('shake', 2);
-      }, 2840);
-      // Beat 6: Lock Click + Fireworks + Victory Fanfare Banner!
+      }, 3040);
+      // Beat 6: Lock Click Joy Pop + Staggered Fireworks + Floating Elastic Rewards + Victory Banner!
       schedule(() => {
         setPhase('CAPTURE_SUCCESS');
         audioEngine.playSfx('capture_success');
-      }, 3480);
+
+        const rewardFloaters: Array<Omit<FloatingRewardItem, 'id'>> =
+          mode === 'solo'
+            ? [
+                { text: `+${earnedGold}G`, tone: 'gold', offsetX: -72, delayMs: 0 },
+                { text: `+${monster.scoreReward} EXP`, tone: 'score', offsetX: 78, delayMs: 90 },
+              ]
+            : [{ text: `+${earnedScore} ĐIỂM`, tone: 'gold', offsetX: 0, delayMs: 0 }];
+
+        if (nextComboValue >= 2) {
+          rewardFloaters.push({
+            text: `x${nextComboValue} COMBO!`,
+            tone: 'combo',
+            offsetX: 0,
+            delayMs: 170,
+          });
+        }
+        pushFloatingRewards(rewardFloaters);
+      }, 3720);
     },
     [
       clearScheduledTimers,
@@ -690,6 +772,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       onRecordCapture,
       onUpdatePartyMatch,
       phase,
+      pushFloatingRewards,
       question.correctIndex,
       save.captured,
       schedule,
@@ -850,10 +933,38 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         ? 'text-base xl:text-[19px] leading-snug'
         : 'text-lg xl:text-[22px] leading-tight';
 
+  const monsterHoverTiltDeg =
+    phase === 'QUESTION' && hoveredOptionIdx !== null
+      ? hoveredOptionIdx % 2 === 0
+        ? -2.2
+        : 2.2
+      : 0;
+
+  const monsterAnimClass =
+    phase === 'ENCOUNTER'
+      ? monster.rarity === 'legendary'
+        ? 'animate-boss-drop'
+        : 'animate-monster-drop'
+      : phase === 'SHIELD_BREAK' || phase === 'IMPACT'
+        ? 'animate-monster-recoil'
+        : phase === 'ABSORB_ZOOM'
+          ? 'animate-absorb-beam'
+          : phase === 'MONSTER_ESCAPE'
+            ? 'animate-monster-escape'
+            : monster.rarity === 'legendary'
+              ? 'animate-idle-boss'
+              : monster.rarity === 'rare'
+                ? 'animate-idle-rare'
+                : 'animate-idle-common';
+
   return (
     <div
       className={`h-screen w-screen overflow-hidden ${
-        phase === 'ANSWER_WRONG' ? 'animate-camera-shake' : ''
+        phase === 'ANSWER_WRONG'
+          ? 'animate-camera-shake'
+          : bossLandingThud
+            ? 'animate-camera-thud'
+            : ''
       }`}
     >
       <StageBackdrop bgKey={activeRegionInfo.bgKey}>
@@ -864,6 +975,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           urgent={isUrgent}
           itemCutInText={itemCutInText}
           showSlashFx={showSlashFx}
+          floatingRewards={floatingRewards}
         />
 
         <div className="tv-safe-zone relative z-20 flex h-full w-full flex-col gap-2.5">
@@ -899,7 +1011,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         <span>{save.gold.toLocaleString('vi-VN')}</span>
                       </span>
                       <span
+                        key={comboPopKey}
                         className={`flex items-center gap-1 transition-all ${
+                          comboPopKey > 0 && currentComboDisplay > 0 ? 'animate-combo-pop' : ''
+                        } ${
                           currentComboDisplay >= 3
                             ? 'text-orange-400 scale-110 drop-shadow-[0_0_10px_rgba(249,115,22,0.8)]'
                             : currentComboDisplay > 0
@@ -1112,45 +1227,45 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     )}
                   </div>
 
-                  {/* Monster Sprite */}
+                  {/* Monster Sprite (Solid Drawing: transform-origin bottom center + Rarity Timing + Hover Appeal) */}
                   {!isMonsterHidden && (
                     <div
-                      className={`relative z-10 transition-all ${
-                        phase === 'ABSORB_ZOOM'
-                          ? 'animate-absorb-beam'
-                          : phase === 'MONSTER_ESCAPE'
-                            ? 'animate-monster-escape'
-                            : monster.rarity === 'legendary'
-                              ? 'animate-float-idle'
-                              : 'animate-breathe-ground'
-                      }`}
+                      className="origin-monster relative z-10 transition-transform duration-200 ease-out"
+                      style={{
+                        transform: `rotate(${monsterHoverTiltDeg}deg)`,
+                      }}
                     >
-                      {(monster.rarity === 'rare' || monster.rarity === 'legendary') && (
-                        <div
-                          className="pointer-events-none absolute -inset-3 rounded-full border-2 border-dashed opacity-50"
-                          style={{ borderColor: elMeta.color }}
-                        />
-                      )}
+                      <div
+                        key={phase === 'ENCOUNTER' ? `drop-${encounterAnimKey}` : `pose-${phase === 'SHIELD_BREAK' ? shieldsLeft : 'main'}`}
+                        className={`origin-monster relative ${monsterAnimClass}`}
+                      >
+                        {(monster.rarity === 'rare' || monster.rarity === 'legendary') && (
+                          <div
+                            className="animate-aura-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-dashed opacity-55"
+                            style={{ borderColor: elMeta.color }}
+                          />
+                        )}
 
-                      {shieldsLeft > 0 && phase !== 'ABSORB_ZOOM' && (
-                        <div className="pointer-events-none absolute -inset-3 rounded-full border-2 border-amber-300/80 bg-amber-400/10 shadow-[0_0_28px_rgba(250,204,21,0.45)]" />
-                      )}
+                        {shieldsLeft > 0 && phase !== 'ABSORB_ZOOM' && (
+                          <div className="animate-shield-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-amber-300/85 bg-amber-400/10 shadow-[0_0_28px_rgba(250,204,21,0.45)]" />
+                        )}
 
-                      <MonsterArtwork
-                        monster={monster}
-                        evolved={false}
-                        className={
-                          hasPassage
-                            ? 'h-32 w-32 xl:h-44 xl:w-44'
-                            : hasListening
+                        <MonsterArtwork
+                          monster={monster}
+                          evolved={false}
+                          className={
+                            hasPassage
                               ? 'h-32 w-32 xl:h-44 xl:w-44'
-                              : 'h-44 w-44 xl:h-56 xl:w-56'
-                        }
-                      />
+                              : hasListening
+                                ? 'h-32 w-32 xl:h-44 xl:w-44'
+                                : 'h-44 w-44 xl:h-56 xl:w-56'
+                          }
+                        />
+                      </div>
                     </div>
                   )}
 
-                  {/* Ready Capture Orb at Bottom-Left */}
+                  {/* Ready Capture Orb at Bottom-Left (Plays 140ms Anticipation Pullback during ANSWER_RIGHT) */}
                   {!isOrbCentered &&
                     phase !== 'THROW_ARC' &&
                     phase !== 'MONSTER_ESCAPE' &&
@@ -1164,41 +1279,67 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                               : 'bottom-4 left-10 xl:left-16'
                         }`}
                       >
-                        <div className="animate-float-idle">
+                        <div
+                          className={
+                            phase === 'ANSWER_RIGHT'
+                              ? 'animate-orb-anticipation'
+                              : 'animate-float-idle'
+                          }
+                        >
                           <CaptureOrbSprite
                             glowing={phase === 'ANSWER_RIGHT'}
                             className={hasPassage ? 'h-11 w-11 xl:h-14 xl:w-14' : 'h-14 w-14 xl:h-18 xl:w-18'}
                           />
                         </div>
                         <div className="text-xs font-semibold text-slate-300">
-                          <div>Cầu sẵn sàng</div>
+                          <div>{phase === 'ANSWER_RIGHT' ? 'Đang lấy đà...' : 'Cầu sẵn sàng'}</div>
                           <div className="text-sky-300">Giải đúng để thu phục!</div>
                         </div>
                       </div>
                     )}
 
-                  {/* Beat 2: Parabolic Flying Capture Orb */}
+                  {/* Beat 2: Parabolic Flying Capture Orb + 4 Motion-Trail Afterimages */}
                   {phase === 'THROW_ARC' && (
-                    <div className="animate-orb-throw absolute z-20">
-                      <div className="relative">
-                        <div className="pointer-events-none absolute -inset-3 rounded-full bg-sky-400/50 blur-lg" />
-                        <CaptureOrbSprite glowing className="h-20 w-20" />
+                    <>
+                      {[28, 56, 84, 112].map((delayMs, idx) => (
+                        <div
+                          key={delayMs}
+                          className="animate-orb-trail pointer-events-none absolute z-10"
+                          style={
+                            {
+                              '--trail-delay': `${delayMs}ms`,
+                              filter: `blur(${idx + 1}px)`,
+                            } as React.CSSProperties
+                          }
+                        >
+                          <div className="h-14 w-14 rounded-full bg-gradient-to-tr from-sky-400/75 via-cyan-200/70 to-amber-200/60" />
+                        </div>
+                      ))}
+                      <div className="animate-orb-throw absolute z-20">
+                        <div className="relative">
+                          <div className="pointer-events-none absolute -inset-3 rounded-full bg-sky-400/55 blur-lg" />
+                          <CaptureOrbSprite glowing className="h-20 w-20" />
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
 
-                  {/* Beats 3–6 & Fail: Centered Capture Orb */}
+                  {/* Beats 3–6 & Fail: Centered Capture Orb (Solid Drawing: transform-origin bottom center) */}
                   {isOrbCentered && (
                     <div
                       key={phase}
-                      className={`relative z-20 ${
-                        phase === 'SHAKE_1' || phase === 'SHAKE_3'
+                      className={`origin-orb relative z-20 ${
+                        phase === 'SHAKE_1'
                           ? 'animate-orb-shake-left'
                           : phase === 'SHAKE_2'
                             ? 'animate-orb-shake-right'
-                            : phase === 'ORB_SHATTER'
-                              ? 'animate-orb-crack'
-                              : ''
+                            : phase === 'SHAKE_3'
+                              ? 'animate-orb-shake-final'
+                              : phase === 'CAPTURE_SUCCESS'
+                                ? 'animate-orb-lock-pop'
+                                : phase === 'ORB_SHATTER'
+                                  ? 'animate-orb-crack'
+                                  : ''
                       }`}
                     >
                       <CaptureOrbSprite
@@ -1222,9 +1363,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                             return (
                               <span
                                 key={step}
-                                className={`h-2.5 w-2.5 rounded-full transition-all ${
+                                className={`h-2.5 w-2.5 rounded-full transition-all duration-200 ${
                                   active
-                                    ? 'bg-amber-300 shadow-[0_0_10px_#fde047] scale-125'
+                                    ? 'bg-amber-300 shadow-[0_0_12px_#fde047] scale-125'
                                     : 'bg-slate-700'
                                 }`}
                               />
@@ -1255,9 +1396,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 </div>
               )}
 
-              {/* Beat 6: CAPTURE SUCCESS BANNER */}
+              {/* Beat 6: CAPTURE SUCCESS BANNER (Joy & Delight Overshoot Bounce) */}
               {phase === 'CAPTURE_SUCCESS' && (
-                <div className="animate-banner-in absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
+                <div className="animate-victory-banner absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
                   <div className="anime-glass clip-angled flex items-center justify-between gap-8 border-emerald-400/80 px-7 py-3.5 shadow-[0_0_45px_rgba(16,185,129,0.5)] max-w-3xl w-full">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2 text-emerald-300 font-display text-xs xl:text-sm font-black tracking-widest">
@@ -1458,8 +1599,11 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             </div>
 
-            {/* Smart Formatted English Question Prompt (supports [A-D], (WORD FORM), => 2 lines, auto-scale) */}
-            <div className="flex items-center gap-3 min-h-[54px] py-0.5">
+            {/* Smart Formatted English Question Prompt (Stagger Step 0: Slides up first) */}
+            <div
+              key={`q-${questionAnimKey}`}
+              className="animate-question-in flex items-center gap-3 min-h-[54px] py-0.5"
+            >
               {question.imageUrl && (
                 <img
                   src={driveAssetStore.resolveQuestionImageUrl(question.imageUrl)}
@@ -1473,7 +1617,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             </div>
 
-            {/* 2x2 Answers Grid (Left 9 cols) + 3 Support Items Column (Right 3 cols) */}
+            {/* 2x2 Answers Grid (Left 9 cols, 45ms Staggered Entrance + Tactile Squash + Wrong Head-Shake) */}
             <div className="grid flex-1 grid-cols-12 gap-2.5 min-h-0">
               <div className="col-span-9 grid grid-cols-2 grid-rows-2 gap-2 min-h-0">
                 {options.map((opt, idx) => {
@@ -1492,29 +1636,38 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     idx !== question.correctIndex;
 
                   let stateStyle =
-                    'bg-slate-900/85 border-slate-700/70 text-slate-100 hover:bg-slate-800/95 hover:border-sky-400 hover:-translate-y-0.5';
+                    'bg-slate-900/85 border-slate-700/70 text-slate-100 hover:bg-slate-800/95 hover:border-sky-400 hover:shadow-[0_6px_22px_rgba(56,189,248,0.28)]';
 
                   if (isEliminated) {
                     stateStyle = 'bg-slate-950/50 border-slate-800 text-slate-600 line-through opacity-40 cursor-not-allowed';
                   } else if (isRightReveal) {
                     stateStyle =
-                      'bg-emerald-500/30 border-emerald-300 text-white shadow-[0_0_26px_rgba(16,185,129,0.65)] scale-[1.01]';
+                      'bg-emerald-500/30 border-emerald-300 text-white shadow-[0_0_28px_rgba(16,185,129,0.72)] scale-[1.02]';
                   } else if (isWrongReveal) {
                     stateStyle =
-                      'bg-rose-500/30 border-rose-400 text-white shadow-[0_0_26px_rgba(244,63,94,0.65)]';
+                      'animate-answer-headshake bg-rose-500/30 border-rose-400 text-white shadow-[0_0_26px_rgba(244,63,94,0.65)]';
                   }
 
                   return (
                     <button
-                      key={idx}
+                      key={`${questionAnimKey}-${idx}`}
                       type="button"
                       disabled={phase !== 'QUESTION' || isEliminated}
                       onClick={() => handleSelectAnswer(idx as 0 | 1 | 2 | 3)}
-                      className={`tv-focusable clip-angled-sm flex items-center justify-between gap-2.5 border px-3.5 py-2 text-left transition-all duration-150 cursor-pointer min-h-0 ${stateStyle}`}
+                      onMouseEnter={() => setHoveredOptionIdx(idx)}
+                      onMouseLeave={() => setHoveredOptionIdx(null)}
+                      style={
+                        {
+                          '--stagger-delay': `${(idx + 1) * 45}ms`,
+                        } as React.CSSProperties
+                      }
+                      className={`tv-focusable btn-juice ${
+                        !isWrongReveal ? 'animate-option-stagger' : ''
+                      } clip-angled-sm flex items-center justify-between gap-2.5 border px-3.5 py-2 text-left cursor-pointer min-h-0 ${stateStyle}`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
-                          className={`font-display flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-black ${
+                          className={`juice-badge font-display flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-black ${
                             isRightReveal
                               ? 'bg-emerald-400 text-slate-950'
                               : isWrongReveal
@@ -1531,7 +1684,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       <span className="flex items-center gap-1 shrink-0">
                         {isRightReveal && <CheckCircle2 className="h-5 w-5 text-emerald-300" />}
                         {isWrongReveal && <XCircle className="h-5 w-5 text-rose-300" />}
-                        <span className="font-display text-xs font-bold text-slate-400">
+                        <span className="juice-badge font-display text-xs font-bold text-slate-400">
                           [{idx + 1}]
                         </span>
                       </span>
@@ -1577,21 +1730,21 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       type="button"
                       disabled={phase !== 'QUESTION' || !available}
                       onClick={() => handleUseItem(item.id)}
-                      className={`tv-focusable clip-angled-sm flex flex-1 items-center justify-between gap-2 border px-3 py-1 text-left transition-all cursor-pointer ${
+                      className={`tv-focusable btn-juice clip-angled-sm flex flex-1 items-center justify-between gap-2 border px-3 py-1 text-left cursor-pointer ${
                         available && phase === 'QUESTION'
                           ? `bg-slate-900/90 border-slate-700/80 text-slate-100 ${item.accent}`
                           : 'bg-slate-950/60 border-slate-800 text-slate-500 opacity-55 cursor-not-allowed'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <ItemSprite itemId={item.id} className="h-6 w-6 shrink-0" />
+                        <ItemSprite itemId={item.id} className="juice-badge h-6 w-6 shrink-0" />
                         <span className="text-xs xl:text-sm font-bold truncate">{item.label}</span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0 font-display text-xs font-extrabold tabular-nums">
                         <span className="text-amber-300">
                           {mode === 'party' ? (item.used ? 'ĐÃ DÙNG' : 'SẴN') : `×${item.count}`}
                         </span>
-                        <span className="text-slate-400">[{item.key}]</span>
+                        <span className="juice-badge text-slate-400">[{item.key}]</span>
                       </div>
                     </button>
                   );
