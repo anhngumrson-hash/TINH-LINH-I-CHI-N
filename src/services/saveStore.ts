@@ -25,34 +25,67 @@ export interface ShopCatalogItem {
 export const SHOP_CATALOG: ShopCatalogItem[] = [
   {
     id: 'orb',
-    name: 'Cầu Thu Phục',
+    name: 'Cầu Thường',
+    shortHotkey: 'Q',
     price: 45,
-    description: 'Dùng để thu phục Tinh Linh sau khi giải đúng câu hỏi Tiếng Anh.',
-    npcLine: 'Cầu Thu Phục mới đánh bóng sáng loáng! Chúc bạn bắt được thật nhiều Tinh Linh hiếm nhé!',
+    description: 'Quả cầu tiêu chuẩn dùng thu phục Tinh Linh sau khi trả lời đúng câu hỏi.',
+    npcLine: 'Cầu Thường mới đánh bóng sáng loáng! Hành trang không thể thiếu cho mọi Huấn luyện viên!',
+  },
+  {
+    id: 'great_orb',
+    name: 'Cầu Siêu Cấp',
+    shortHotkey: 'W',
+    price: 95,
+    description: 'Tăng +50 điểm thưởng khi bắt thú và phá liền 2 lớp Khiên Boss chỉ trong 1 cú ném!',
+    npcLine: 'Cầu Siêu Cấp cực hợp để săn Tinh Linh Hiếm và phá vỡ lớp giáp Boss cực nhanh đó nha!',
+  },
+  {
+    id: 'master_orb',
+    name: 'Cầu Huyền Thoại',
+    shortHotkey: 'E',
+    price: 180,
+    description: 'Đập tan toàn bộ Khiên Boss và thu phục chắc chắn 100% chỉ với 1 lần ném duy nhất!',
+    npcLine: 'Báu vật tối thượng của cửa tiệm! Gặp Boss Huyền Thoại 3 khiên là bắt gọn trong nháy mắt!',
   },
   {
     id: 'fifty_fifty',
-    name: 'Cầu 50/50',
-    shortHotkey: 'Q',
+    name: 'Trợ Giúp 50/50',
+    shortHotkey: 'Z',
     price: 75,
-    description: 'Chém sáng loại bỏ ngay 2 đáp án sai để dễ dàng chọn câu trả lời đúng.',
-    npcLine: 'Cầu 50/50 cực kỳ lợi hại cho mấy câu ngữ pháp khó nhằn đấy!',
+    description: 'Chém sáng loại bỏ ngay 2 đáp án sai để dễ dàng tìm ra câu trả lời chính xác.',
+    npcLine: 'Trợ giúp 50/50 cực kỳ lợi hại cho những câu ngữ pháp khó nhằn đấy!',
   },
   {
     id: 'time_crystal',
-    name: 'Tinh Thể Thời Gian',
-    shortHotkey: 'W',
+    name: 'Đồng Hồ Ngưng Đọng',
+    shortHotkey: 'X',
     price: 80,
-    description: 'Cộng thêm 10 giây và đóng băng vòng đồng hồ trong 3 giây.',
-    npcLine: 'Tinh Thể từ Đỉnh Tuyết Vĩnh Cửu! Đủ thời gian để đọc thật kỹ câu hỏi nha!',
+    description: 'Cộng thêm 20 giây suy nghĩ và đóng băng đồng hồ đếm ngược trong 5 giây.',
+    npcLine: 'Đồng Hồ Ngưng Đọng từ Đỉnh Tuyết! Đủ thời gian để đọc thật kỹ cả câu dài lẫn bài Đọc hiểu!',
   },
   {
-    id: 'stasis_net',
-    name: 'Lưới Giữ Chân',
-    shortHotkey: 'E',
-    price: 95,
-    description: 'Khóa năng lượng dưới chân Tinh Linh; nếu trả lời sai sẽ không bỏ chạy mà đổi câu mới.',
-    npcLine: 'Gặp Boss Huyền Thoại nhớ mang theo Lưới Giữ Chân, bảo đảm không bao giờ vuột mất!',
+    id: 'hint_lens',
+    name: 'Lăng Kính Gợi Ý',
+    shortHotkey: 'G',
+    price: 85,
+    description: 'Soi sáng và bôi nổi bật ngay từ khóa dấu hiệu ngữ pháp quan trọng trong câu hỏi.',
+    npcLine: 'Lăng Kính Gợi Ý sẽ làm bừng sáng manh mối thì, giới từ và cấu trúc ẩn giấu trong câu!',
+  },
+  {
+    id: 'combo_shield',
+    name: 'Khiên Bảo Vệ Combo',
+    shortHotkey: 'V',
+    price: 110,
+    description: 'Bảo vệ chuỗi Combo hiện tại không bị mất về 0 nếu lỡ chọn nhầm đáp án sai.',
+    npcLine: 'Đang giữ chuỗi Combo rực lửa thì nhất định phải trang bị Khiên Bảo Vệ nha!',
+  },
+  {
+    id: 'double_score',
+    name: 'Bùa Nhân Đôi Điểm',
+    shortHotkey: 'N',
+    price: 130,
+    description: 'Nhân đôi (×2) toàn bộ điểm số đạt được ở lượt trả lời đúng tiếp theo!',
+    npcLine: 'Bật Bùa Nhân Đôi ngay trước khi hạ Boss để tạo cú lội ngược dòng ngoạn mục nhé!',
   },
 ];
 
@@ -63,12 +96,13 @@ export const DEFAULT_TEACHING_SETTINGS: TeachingSettings = {
   ttsVolume: 0.92,
   ttsRate: 0.8,
   ttsVoiceName: '',
-  ttsAutoRead: false,
+  ttsAutoRead: true,
   autoSyncDriveOnStartup: true,
+  wrongAnswerPenalty: false,
 };
 
 export const DEFAULT_SAVE_DATA: SaveData = {
-  version: 4,
+  version: 5,
   trainerName: 'Huấn Luyện Viên',
   gold: 240,
   exp: 0,
@@ -76,8 +110,13 @@ export const DEFAULT_SAVE_DATA: SaveData = {
   maxHearts: 5,
   inventory: {
     orbs: 6,
+    great_orb: 2,
+    master_orb: 1,
     fifty_fifty: 2,
     time_crystal: 2,
+    hint_lens: 2,
+    combo_shield: 1,
+    double_score: 1,
     stasis_net: 2,
   },
   captured: {},
@@ -201,6 +240,7 @@ export function normalizeSaveData(input: unknown): SaveData {
 
   const rawRate = obj.teaching?.ttsRate;
   const isLegacyPreV4 = typeof obj.version !== 'number' || obj.version < 4;
+  const isLegacyPreV5 = typeof obj.version !== 'number' || obj.version < 5;
   // Migrate old v3 default (1.0) once to the new student-friendly 0.8x British English cadence
   const validRate: 0.75 | 0.8 | 0.9 | 1.0 =
     isLegacyPreV4 && rawRate === 1.0
@@ -213,7 +253,7 @@ export function normalizeSaveData(input: unknown): SaveData {
     obj.teaching?.questionOrder === 'sequential' ? 'sequential' : 'random';
 
   return {
-    version: 4,
+    version: 5,
     trainerName:
       typeof obj.trainerName === 'string' && obj.trainerName.trim()
         ? obj.trainerName
@@ -224,10 +264,20 @@ export function normalizeSaveData(input: unknown): SaveData {
     maxHearts: 5,
     inventory: {
       orbs: typeof obj.inventory?.orbs === 'number' ? Math.max(0, Math.floor(obj.inventory.orbs)) : 6,
+      great_orb:
+        typeof obj.inventory?.great_orb === 'number' ? Math.max(0, Math.floor(obj.inventory.great_orb)) : 2,
+      master_orb:
+        typeof obj.inventory?.master_orb === 'number' ? Math.max(0, Math.floor(obj.inventory.master_orb)) : 1,
       fifty_fifty:
         typeof obj.inventory?.fifty_fifty === 'number' ? Math.max(0, Math.floor(obj.inventory.fifty_fifty)) : 2,
       time_crystal:
         typeof obj.inventory?.time_crystal === 'number' ? Math.max(0, Math.floor(obj.inventory.time_crystal)) : 2,
+      hint_lens:
+        typeof obj.inventory?.hint_lens === 'number' ? Math.max(0, Math.floor(obj.inventory.hint_lens)) : 2,
+      combo_shield:
+        typeof obj.inventory?.combo_shield === 'number' ? Math.max(0, Math.floor(obj.inventory.combo_shield)) : 1,
+      double_score:
+        typeof obj.inventory?.double_score === 'number' ? Math.max(0, Math.floor(obj.inventory.double_score)) : 1,
       stasis_net:
         typeof obj.inventory?.stasis_net === 'number' ? Math.max(0, Math.floor(obj.inventory.stasis_net)) : 2,
     },
@@ -257,14 +307,19 @@ export function normalizeSaveData(input: unknown): SaveData {
       ttsRate: validRate,
       ttsVoiceName:
         typeof obj.teaching?.ttsVoiceName === 'string' ? obj.teaching.ttsVoiceName : '',
-      ttsAutoRead:
-        typeof obj.teaching?.ttsAutoRead === 'boolean'
+      ttsAutoRead: isLegacyPreV5
+        ? true
+        : typeof obj.teaching?.ttsAutoRead === 'boolean'
           ? obj.teaching.ttsAutoRead
           : DEFAULT_TEACHING_SETTINGS.ttsAutoRead,
       autoSyncDriveOnStartup:
         typeof obj.teaching?.autoSyncDriveOnStartup === 'boolean'
           ? obj.teaching.autoSyncDriveOnStartup
           : DEFAULT_TEACHING_SETTINGS.autoSyncDriveOnStartup,
+      wrongAnswerPenalty:
+        typeof obj.teaching?.wrongAnswerPenalty === 'boolean'
+          ? obj.teaching.wrongAnswerPenalty
+          : DEFAULT_TEACHING_SETTINGS.wrongAnswerPenalty,
     },
     questionBank,
     extraClasses: Array.isArray(obj.extraClasses)

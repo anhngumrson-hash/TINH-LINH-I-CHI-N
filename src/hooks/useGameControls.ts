@@ -15,9 +15,16 @@ export type GameControlAction =
   | 'item_q'
   | 'item_w'
   | 'item_e'
+  | 'item_fifty'
+  | 'item_time'
+  | 'item_hint'
+  | 'item_combo_shield'
+  | 'item_double_score'
   | 'read_tts'
   | 'toggle_passage_zoom'
   | 'toggle_transcript'
+  | 'teacher_bonus_t1'
+  | 'teacher_bonus_t2'
   | 'fullscreen'
   | 'mute';
 
@@ -104,6 +111,16 @@ export function useGameControls({ isBattleAnswerMode = false, onAction }: UseGam
       }
 
       if (modeRef.current) {
+        if (key === 'f1') {
+          e.preventDefault();
+          callbackRef.current('teacher_bonus_t1');
+          return;
+        }
+        if (key === 'f2') {
+          e.preventDefault();
+          callbackRef.current('teacher_bonus_t2');
+          return;
+        }
         if (key === 'tab') {
           e.preventDefault();
           callbackRef.current('toggle_passage_zoom');
@@ -119,39 +136,64 @@ export function useGameControls({ isBattleAnswerMode = false, onAction }: UseGam
           callbackRef.current('read_tts');
           return;
         }
-        if (key === '1' || key === 'a') {
+        if (key === 'a') {
           e.preventDefault();
           callbackRef.current('ans_0');
           return;
         }
-        if (key === '2' || key === 'b') {
+        if (key === 'b') {
           e.preventDefault();
           callbackRef.current('ans_1');
           return;
         }
-        if (key === '3' || key === 'c') {
+        if (key === 'c') {
           e.preventDefault();
           callbackRef.current('ans_2');
           return;
         }
-        if (key === '4' || key === 'd') {
+        if (key === 'd') {
           e.preventDefault();
           callbackRef.current('ans_3');
           return;
         }
-        if (key === 'q') {
+        if (key === '1' || key === 'q') {
           e.preventDefault();
           callbackRef.current('item_q');
           return;
         }
-        if (key === 'w') {
+        if (key === '2' || key === 'w') {
           e.preventDefault();
           callbackRef.current('item_w');
           return;
         }
-        if (key === 'e') {
+        if (key === '3' || key === 'e') {
           e.preventDefault();
           callbackRef.current('item_e');
+          return;
+        }
+        if (key === '4' || key === 'z') {
+          e.preventDefault();
+          callbackRef.current('item_fifty');
+          return;
+        }
+        if (key === '5' || key === 'x') {
+          e.preventDefault();
+          callbackRef.current('item_time');
+          return;
+        }
+        if (key === '6' || key === 'g') {
+          e.preventDefault();
+          callbackRef.current('item_hint');
+          return;
+        }
+        if (key === '7' || key === 'v') {
+          e.preventDefault();
+          callbackRef.current('item_combo_shield');
+          return;
+        }
+        if (key === '8' || key === 'n') {
+          e.preventDefault();
+          callbackRef.current('item_double_score');
           return;
         }
       }

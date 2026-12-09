@@ -1,4 +1,5 @@
 import { TeachingSettings } from '../types/game';
+import { audioEngine } from './audioEngine';
 
 interface SpokenSegment {
   text: string;
@@ -18,6 +19,9 @@ class EnglishTtsService {
   private voiceListeners = new Set<() => void>();
   private sessionId = 0;
   private pauseTimer: number | null = null;
+  private watchdogTimer: number | null = null;
+  private activeStateCallback: ((speaking: boolean) => void) | null = null;
+  private isSpeakingActive = false;
 
   constructor() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -236,12 +240,31 @@ class EnglishTtsService {
       .join(' ... ');
   }
 
-  public stop() {
-    this.sessionId += 1;
+  private clearTimers() {
     if (this.pauseTimer !== null) {
       window.clearTimeout(this.pauseTimer);
       this.pauseTimer = null;
     }
+    if (this.watchdogTimer !== null) {
+      window.clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  private finishActiveSpeech() {
+    this.clearTimers();
+    if (this.isSpeakingActive) {
+      this.isSpeakingActive = false;
+      audioEngine.setBgmDucked(false, 220);
+    }
+    const cb = this.activeStateCallback;
+    this.activeStateCallback = null;
+    cb?.(false);
+  }
+
+  public stop() {
+    this.sessionId += 1;
+    this.finishActiveSpeech();
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
@@ -256,26 +279,60 @@ class EnglishTtsService {
     muted = false,
     onStateChange?: (speaking: boolean) => void
   ) {
-    if (muted || teaching.ttsVolume <= 0.01) return;
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    this.stop();
+
+    if (muted || teaching.ttsVolume <= 0.01) {
+      onStateChange?.(false);
+      return;
+    }
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      onStateChange?.(false);
+      return;
+    }
 
     const segments = this.buildExpressiveSegments(rawText);
-    if (segments.length === 0) return;
+    if (segments.length === 0) {
+      onStateChange?.(false);
+      return;
+    }
 
-    this.stop();
     const mySession = this.sessionId;
     const voice = this.pickVoice(teaching.ttsVoiceName) || this.cachedVoice;
     const baseRate = Math.max(0.65, Math.min(1.2, teaching.ttsRate || 0.8));
     const volume = Math.max(0, Math.min(1, teaching.ttsVolume));
 
+    this.activeStateCallback = onStateChange ?? null;
+    this.isSpeakingActive = true;
+    audioEngine.setBgmDucked(true, 180);
+    onStateChange?.(true);
+
     const speakIndex = (idx: number) => {
       if (mySession !== this.sessionId) return;
       if (idx >= segments.length) {
-        onStateChange?.(false);
+        this.finishActiveSpeech();
         return;
       }
 
       const seg = segments[idx];
+      const segmentRate = Math.max(0.65, Math.min(1.25, Number((baseRate * seg.rateFactor).toFixed(2))));
+
+      // Safety watchdog in case a TV/Chromium speech engine silently drops onend/onerror
+      const estimatedMs = Math.round((seg.text.length / 5.5) * (1 / segmentRate) * 1000);
+      const watchdogMs = Math.max(5500, Math.min(24000, estimatedMs + 4500));
+      if (this.watchdogTimer !== null) {
+        window.clearTimeout(this.watchdogTimer);
+      }
+      this.watchdogTimer = window.setTimeout(() => {
+        if (mySession !== this.sessionId) return;
+        this.watchdogTimer = null;
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+        this.finishActiveSpeech();
+      }, watchdogMs);
+
       try {
         const utterance = new SpeechSynthesisUtterance(seg.text);
         if (voice) {
@@ -285,20 +342,24 @@ class EnglishTtsService {
           utterance.lang = 'en-GB';
         }
 
-        utterance.rate = Math.max(0.65, Math.min(1.25, Number((baseRate * seg.rateFactor).toFixed(2))));
+        utterance.rate = segmentRate;
         utterance.pitch = Math.max(0.85, Math.min(1.18, Number((1.0 + seg.pitchOffset).toFixed(2))));
         utterance.volume = volume;
 
         if (idx === 0) {
           utterance.onstart = () => {
-            if (mySession === this.sessionId) onStateChange?.(true);
+            if (mySession === this.sessionId) this.activeStateCallback?.(true);
           };
         }
 
         utterance.onend = () => {
           if (mySession !== this.sessionId) return;
+          if (this.watchdogTimer !== null) {
+            window.clearTimeout(this.watchdogTimer);
+            this.watchdogTimer = null;
+          }
           if (idx + 1 >= segments.length) {
-            onStateChange?.(false);
+            this.finishActiveSpeech();
             return;
           }
           if (seg.pauseAfterMs > 0) {
@@ -312,16 +373,19 @@ class EnglishTtsService {
         };
 
         utterance.onerror = () => {
-          if (mySession === this.sessionId) onStateChange?.(false);
+          if (mySession === this.sessionId) {
+            this.finishActiveSpeech();
+          }
         };
 
         window.speechSynthesis.speak(utterance);
       } catch {
-        if (mySession === this.sessionId) onStateChange?.(false);
+        if (mySession === this.sessionId) {
+          this.finishActiveSpeech();
+        }
       }
     };
 
-    onStateChange?.(true);
     speakIndex(0);
   }
 }

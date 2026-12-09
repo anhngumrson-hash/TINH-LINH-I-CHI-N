@@ -25,16 +25,13 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
   onToggleFullscreen,
   onToggleMute,
 }) => {
-  const [regionFilter, setRegionFilter] = useState<'all' | RegionId>('all');
+  const [regionFilter, setRegionFilter] = useState<RegionId>('forest');
   const [selectedId, setSelectedId] = useState<string>(MONSTERS[0].id);
   const [evoStage, setEvoStage] = useState<'idle' | 'charge' | 'flash' | 'reveal'>('idle');
   const [evoBannerText, setEvoBannerText] = useState<string | null>(null);
 
   const filteredMonsters = useMemo(
-    () =>
-      regionFilter === 'all'
-        ? MONSTERS
-        : MONSTERS.filter((m) => m.regionId === regionFilter),
+    () => MONSTERS.filter((m) => m.regionId === regionFilter),
     [regionFilter]
   );
 
@@ -93,7 +90,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
           <div className="flex items-center justify-between gap-6">
             <div>
               <h1 className="font-display text-2xl xl:text-3xl font-extrabold text-white">
-                Bộ Sưu Tập Tinh Linh (Monster Dex)
+                Bộ Sưu Tập Tinh Linh (Monster Dex · {MONSTERS.length} Loài / {MONSTERS.length * 2} Hình Thái)
               </h1>
               <div className="flex items-center gap-3 text-sm text-slate-300 mt-0.5 tabular-nums">
                 <span>Đã thu phục: {totalCaptured}/{MONSTERS.length}</span>
@@ -116,45 +113,52 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
 
           {/* 2-Column Dex Workspace */}
           <div className="grid flex-1 grid-cols-12 gap-5 min-h-0">
-            {/* Left 7 Cols: Filter Tabs + Monster Cards Grid */}
+            {/* Left 7 Cols: 4 Region Tabs + 3x3 Monster Cards Grid */}
             <div className="col-span-7 flex flex-col gap-3 min-h-0">
-              {/* Interactive Filter Segmented Bar */}
-              <div className="flex items-center gap-1.5 rounded-xl bg-slate-950/75 p-1.5 border border-slate-700/60">
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playSfx('click');
-                    setRegionFilter('all');
-                  }}
-                  className={`flex-1 rounded-lg px-3 py-2 text-xs xl:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                    regionFilter === 'all'
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Tất cả ({MONSTERS.length})
-                </button>
-                {REGIONS.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => {
-                      audioEngine.playSfx('click');
-                      setRegionFilter(r.id);
-                    }}
-                    className={`flex-1 rounded-lg px-3 py-2 text-xs xl:text-sm font-bold transition-colors whitespace-nowrap truncate cursor-pointer ${
-                      regionFilter === r.id
-                        ? 'bg-slate-100 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    {r.elementLabel}
-                  </button>
-                ))}
+              {/* 4 Region Tabs */}
+              <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-950/75 p-1.5 border border-slate-700/60 shrink-0">
+                {REGIONS.map((r) => {
+                  const regionMonsters = MONSTERS.filter((m) => m.regionId === r.id);
+                  const caughtInRegion = regionMonsters.filter((m) => Boolean(save.captured[m.id])).length;
+                  const active = regionFilter === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        setRegionFilter(r.id);
+                        if (regionMonsters[0]) setSelectedId(regionMonsters[0].id);
+                      }}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: r.accentColor,
+                              boxShadow: `0 0 18px ${r.glowRgba}`,
+                            }
+                          : undefined
+                      }
+                      className={`rounded-lg px-2.5 py-2 text-xs xl:text-sm font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                        active
+                          ? 'text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <span>{r.elementLabel}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                          active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {caughtInRegion}/{regionMonsters.length}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Card Grid */}
-              <div className="grid flex-1 grid-cols-4 grid-rows-3 gap-3 min-h-0">
+              {/* 3x3 Zero-Scroll Card Grid (9 Species per Region) */}
+              <div className="grid flex-1 grid-cols-3 grid-rows-3 gap-3 min-h-0">
                 {filteredMonsters.map((m) => {
                   const rec = save.captured[m.id];
                   const caught = Boolean(rec);
@@ -174,7 +178,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                         borderColor: isSelected ? meta.color : undefined,
                         boxShadow: isSelected ? `0 0 0 2px #f8fafc, 0 0 20px ${meta.glow}` : undefined,
                       }}
-                      className={`tv-focusable btn-juice clip-angled-sm flex flex-col items-center justify-between p-2.5 text-center cursor-pointer border ${
+                      className={`tv-focusable btn-juice clip-angled-sm flex flex-col items-center justify-between p-2.5 text-center cursor-pointer border min-h-0 ${
                         isSelected
                           ? 'bg-slate-800/95'
                           : 'bg-slate-900/78 border-slate-700/60 hover:bg-slate-800/85'
@@ -182,7 +186,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                     >
                       <div className="flex w-full items-center justify-between text-[11px] font-bold">
                         <span style={{ color: meta.color }}>
-                          {evo ? 'Bậc 2' : caught ? 'Đã bắt' : 'Ẩn'}
+                          {evo ? 'Bậc 2' : caught ? 'Đã bắt' : m.rarity === 'legendary' ? 'Boss' : 'Ẩn'}
                         </span>
                         <span className="juice-badge text-amber-300">★{m.stars}</span>
                       </div>
@@ -193,7 +197,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                         showAura={caught}
                         className="h-20 w-20 xl:h-24 xl:w-24"
                       />
-                      <div className="w-full truncate text-xs xl:text-sm font-bold text-white">
+                      <div className="w-full text-xs xl:text-sm font-bold text-white leading-tight">
                         {caught ? (evo ? m.evolvedName : m.name) : '???'}
                       </div>
                     </button>

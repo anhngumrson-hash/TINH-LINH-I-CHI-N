@@ -697,7 +697,16 @@ class ListeningAudioService {
         const blobUrl = await this.fetchDriveAudioBlobUrl(driveFile);
         await this.playHtmlAudioSrc(blobUrl, 'drive', `Drive: ${driveFile.fileName}`);
         return;
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          this.emit({
+            status: 'paused',
+            sourceMode: 'drive',
+            sourceLabel: `Drive: ${driveFile.fileName}`,
+            errorNote: 'Trình duyệt cần 1 chạm để phát — bấm Phát [R] để nghe ngay.',
+          });
+          return;
+        }
         if (driveFile.directUrl) {
           try {
             await this.playHtmlAudioSrc(
@@ -706,7 +715,16 @@ class ListeningAudioService {
               `Drive: ${driveFile.fileName}`
             );
             return;
-          } catch {
+          } catch (directErr) {
+            if (directErr instanceof DOMException && directErr.name === 'NotAllowedError') {
+              this.emit({
+                status: 'paused',
+                sourceMode: 'drive',
+                sourceLabel: `Drive: ${driveFile.fileName}`,
+                errorNote: 'Trình duyệt cần 1 chạm để phát — bấm Phát [R] để nghe ngay.',
+              });
+              return;
+            }
             // fall through to TTS
           }
         }
@@ -721,7 +739,16 @@ class ListeningAudioService {
       try {
         await this.playHtmlAudioSrc(cleanUrl, 'url', 'Audio MP3');
         return;
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          this.emit({
+            status: 'paused',
+            sourceMode: 'url',
+            sourceLabel: 'Audio MP3',
+            errorNote: 'Trình duyệt cần 1 chạm để phát — bấm Phát [R] để nghe ngay.',
+          });
+          return;
+        }
         this.fallbackToTts('Link audio không phản hồi — đã tự chuyển sang giọng đọc AI.');
         return;
       }

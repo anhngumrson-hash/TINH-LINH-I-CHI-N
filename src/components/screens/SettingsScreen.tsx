@@ -154,33 +154,63 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <span>Tùy Chọn Giảng Dạy Trên Lớp & Tivi</span>
                 </div>
 
-                {/* 1. Teacher Pause Mode Toggle */}
-                <div className="flex items-center justify-between gap-4 rounded-xl bg-slate-950/75 border border-slate-700/70 px-4 py-3">
-                  <div>
-                    <div className="text-sm xl:text-base font-bold text-white">
-                      Chế độ Giáo viên (Tạm dừng khi xem giải thích)
+                {/* 1. Teacher Pause Mode & Wrong-Answer Penalty Toggles */}
+                <div className="grid grid-cols-1 gap-2">
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/75 border border-slate-700/70 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs xl:text-sm font-bold text-white">
+                        Chế độ Giáo viên (Tạm dừng khi xem giải thích)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Khi sai, giữ bảng giải thích ngữ pháp đến khi bấm Space / Enter.
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-400">
-                      Khi trả lời sai, giữ nguyên bảng giải thích ngữ pháp đến khi bấm Space / Enter.
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onUpdateTeaching({
+                          ...save.teaching,
+                          teacherPauseMode: !save.teaching.teacherPauseMode,
+                        });
+                      }}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        save.teaching.teacherPauseMode
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 border border-slate-600'
+                      }`}
+                    >
+                      {save.teaching.teacherPauseMode ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.playSfx('click');
-                      onUpdateTeaching({
-                        ...save.teaching,
-                        teacherPauseMode: !save.teaching.teacherPauseMode,
-                      });
-                    }}
-                    className={`rounded-lg px-4 py-2 text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      save.teaching.teacherPauseMode
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-slate-800 text-slate-300 border border-slate-600'
-                    }`}
-                  >
-                    {save.teaching.teacherPauseMode ? 'ĐANG BẬT' : 'ĐANG TẮT'}
-                  </button>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/75 border border-slate-700/70 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs xl:text-sm font-bold text-white">
+                        Phạt trừ 50 điểm khi trả lời sai (Mặc định: Tắt)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Tắt để giữ tâm lý hào hứng trên lớp; bật để tăng độ kịch tính khi thi đấu.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onUpdateTeaching({
+                          ...save.teaching,
+                          wrongAnswerPenalty: !save.teaching.wrongAnswerPenalty,
+                        });
+                      }}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        save.teaching.wrongAnswerPenalty
+                          ? 'bg-rose-500 text-white shadow-[0_0_12px_rgba(244,63,94,0.45)]'
+                          : 'bg-slate-800 text-slate-300 border border-slate-600'
+                      }`}
+                    >
+                      {save.teaching.wrongAnswerPenalty ? 'BẬT (-50đ)' : 'TẮT (0đ)'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* 2. Question Order Mode (Random vs Sequential Worksheet) */}
@@ -345,13 +375,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           ttsAutoRead: !save.teaching.ttsAutoRead,
                         });
                       }}
+                      title="Mặc định BẬT: tự động đọc câu hỏi & tự phát file Nghe khi câu hỏi xuất hiện (tạm dừng đồng hồ đến khi đọc xong)"
                       className={`rounded-md px-2.5 py-1 text-xs font-extrabold cursor-pointer border shrink-0 whitespace-nowrap ${
                         save.teaching.ttsAutoRead
                           ? 'bg-emerald-400 text-slate-950 border-emerald-200'
                           : 'bg-slate-900 text-slate-300 border-slate-700'
                       }`}
                     >
-                      Tự đọc: {save.teaching.ttsAutoRead ? 'BẬT' : 'TẮT'}
+                      Tự đọc câu hỏi: {save.teaching.ttsAutoRead ? 'BẬT' : 'TẮT'}
                     </button>
                   </div>
                 </div>

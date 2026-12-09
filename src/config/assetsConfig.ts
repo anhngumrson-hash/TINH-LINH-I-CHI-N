@@ -28,8 +28,15 @@ export const ASSETS_CONFIG = {
     trainerAvatar: '/assets/ui/trainer_avatar.png',
     shopNpc: '/assets/ui/shop_npc.png',
     captureOrb: '/assets/ui/item_orb.png',
+    pokeballBasic: '/assets/ui/item_pokeball_basic.png',
+    pokeballGreat: '/assets/ui/item_pokeball_great.png',
+    pokeballMaster: '/assets/ui/item_pokeball_master.png',
     itemFiftyFifty: '/assets/ui/item_fifty_fifty.png',
     itemTimeCrystal: '/assets/ui/item_time_crystal.png',
+    itemTimeFreeze: '/assets/ui/item_time_freeze.png',
+    itemHintLens: '/assets/ui/item_hint_lens.png',
+    itemComboShield: '/assets/ui/item_combo_shield.png',
+    itemDoubleScore: '/assets/ui/item_double_score.png',
     itemStasisNet: '/assets/ui/item_stasis_net.png',
   },
   audio: {
@@ -68,3 +75,64 @@ export const ASSETS_CONFIG = {
 
 export type BgmTrackKey = keyof typeof ASSETS_CONFIG.audio.bgm;
 export type SfxKey = keyof typeof ASSETS_CONFIG.audio.sfx;
+
+export type TeamMascotId = 'dragon' | 'phoenix' | 'tiger' | 'fox';
+
+export interface TeamMascot {
+  id: TeamMascotId;
+  name: string;
+  title: string;
+  element: string;
+  primaryColor: string;   // Màu phát sáng chính
+  glowRgba: string;       // Màu hào quang neon
+  gradientClass: string;  // Gradient khung thẻ đội
+  image: string;          // Đường dẫn file PNG tách nền
+}
+
+export const TEAM_MASCOTS: TeamMascot[] = [
+  {
+    id: 'dragon',
+    name: 'Hỏa Long Vương',
+    title: 'Linh Vật Lửa Đỏ',
+    element: 'Hỏa',
+    primaryColor: '#fb7185',
+    glowRgba: 'rgba(244, 63, 94, 0.85)',
+    gradientClass: 'from-rose-600/40 via-orange-500/25 to-slate-900/90',
+    image: '/assets/ui/mascot_dragon.png',
+  },
+  {
+    id: 'phoenix',
+    name: 'Lam Phượng Hoàng',
+    title: 'Linh Vật Băng Quang',
+    element: 'Băng',
+    primaryColor: '#38bdf8',
+    glowRgba: 'rgba(56, 189, 248, 0.85)',
+    gradientClass: 'from-sky-500/40 via-cyan-500/25 to-slate-900/90',
+    image: '/assets/ui/mascot_phoenix.png',
+  },
+  {
+    id: 'tiger',
+    name: 'Lôi Bạch Hổ',
+    title: 'Linh Vật Sấm Sét',
+    element: 'Lôi',
+    primaryColor: '#facc15',
+    glowRgba: 'rgba(250, 204, 21, 0.85)',
+    gradientClass: 'from-amber-500/40 via-purple-500/25 to-slate-900/90',
+    image: '/assets/ui/mascot_tiger.png',
+  },
+  {
+    id: 'fox',
+    name: 'Ngọc Diệp Hồ',
+    title: 'Linh Vật Rừng Xanh',
+    element: 'Thảo',
+    primaryColor: '#34d399',
+    glowRgba: 'rgba(16, 185, 129, 0.85)',
+    gradientClass: 'from-emerald-500/40 via-teal-500/25 to-slate-900/90',
+    image: '/assets/ui/mascot_fox.png',
+  },
+];
+
+export function getTeamMascot(id?: TeamMascotId): TeamMascot {
+  return TEAM_MASCOTS.find((m) => m.id === id) ?? TEAM_MASCOTS[0];
+}
+

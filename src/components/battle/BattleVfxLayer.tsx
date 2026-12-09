@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { driveAssetStore, useDriveAssetsVersion } from '../../services/driveAssetStore';
 import { BattlePhase, ELEMENT_META, Monster } from '../../types/game';
+import { ScoreBreakdown } from '../../utils/scoringEngine';
 
 export interface FloatingRewardItem {
   id: string;
@@ -8,6 +9,13 @@ export interface FloatingRewardItem {
   tone: 'gold' | 'combo' | 'score' | 'shield';
   offsetX: number;
   delayMs: number;
+}
+
+export interface FloatingScoreBreakdownPopup {
+  id: number;
+  breakdown: ScoreBreakdown;
+  accentColor?: string;
+  targetSide?: 'left' | 'team1' | 'team2' | 'center';
 }
 
 interface CircularTimerProps {
@@ -31,6 +39,7 @@ export const CircularEnergyTimer: React.FC<CircularTimerProps> = ({
   const circumference = 2 * Math.PI * radius;
   const ratio = unlimited ? 1 : Math.max(0, Math.min(1, timeLeft / Math.max(1, maxTime)));
   const dashOffset = circumference * (1 - ratio);
+  const isWarningAmber = !unlimited && !frozen && !urgent && timeLeft <= 10;
 
   const strokeColor = unlimited
     ? '#34d399'
@@ -38,32 +47,34 @@ export const CircularEnergyTimer: React.FC<CircularTimerProps> = ({
       ? '#67e8f9'
       : urgent
         ? '#f43f5e'
-        : ratio < 0.45
+        : isWarningAmber
           ? '#f59e0b'
           : '#38bdf8';
 
   return (
     <div
-      className={`relative flex h-16 w-16 items-center justify-center shrink-0 rounded-full transition-transform ${
+      className={`relative flex h-16 w-16 xl:h-[68px] xl:w-[68px] items-center justify-center shrink-0 rounded-full transition-transform ${
         !unlimited && urgent && !frozen ? 'animate-heartbeat' : ''
       }`}
       style={{
         boxShadow: unlimited
-          ? '0 0 16px rgba(52, 211, 153, 0.4)'
+          ? '0 0 18px rgba(52, 211, 153, 0.45)'
           : frozen
-            ? '0 0 22px rgba(103, 232, 249, 0.75)'
+            ? '0 0 26px rgba(103, 232, 249, 0.85), inset 0 0 14px rgba(165, 243, 252, 0.5)'
             : urgent
-              ? '0 0 22px rgba(244, 63, 94, 0.7)'
-              : '0 0 14px rgba(56, 189, 248, 0.35)',
+              ? '0 0 26px rgba(244, 63, 94, 0.85)'
+              : isWarningAmber
+                ? '0 0 22px rgba(245, 158, 11, 0.65)'
+                : '0 0 16px rgba(56, 189, 248, 0.4)',
       }}
     >
-      <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64">
+      <svg className="h-full w-full -rotate-90" viewBox="0 0 64 64">
         <circle
           cx="32"
           cy="32"
           r={radius}
-          fill="rgba(8, 13, 28, 0.85)"
-          stroke="rgba(148, 163, 184, 0.22)"
+          fill={frozen ? 'rgba(8, 47, 73, 0.92)' : 'rgba(8, 13, 28, 0.90)'}
+          stroke={frozen ? 'rgba(103, 232, 249, 0.45)' : 'rgba(148, 163, 184, 0.25)'}
           strokeWidth="5"
         />
         <circle
@@ -88,15 +99,21 @@ export const CircularEnergyTimer: React.FC<CircularTimerProps> = ({
             unlimited
               ? 'text-2xl text-emerald-300'
               : frozen
-                ? 'text-lg text-cyan-200'
+                ? 'text-lg xl:text-xl text-cyan-200'
                 : urgent
-                  ? 'text-lg text-rose-300'
-                  : 'text-lg text-white'
+                  ? 'text-lg xl:text-xl text-rose-300 animate-pulse'
+                  : isWarningAmber
+                    ? 'text-lg xl:text-xl text-amber-300'
+                    : 'text-lg xl:text-xl text-white'
           }`}
         >
           {unlimited ? '∞' : Math.ceil(timeLeft)}
         </span>
-        <span className="text-[8.5px] font-bold tracking-wider text-slate-300 mt-0.5 text-center leading-none">
+        <span
+          className={`text-[8.5px] font-extrabold tracking-wider mt-0.5 text-center leading-none ${
+            frozen ? 'text-cyan-200' : isWarningAmber ? 'text-amber-200' : 'text-slate-300'
+          }`}
+        >
           {unlimited ? 'TỰ DO' : frozen ? freezeLabel : 'GIÂY'}
         </span>
       </div>
@@ -110,7 +127,9 @@ interface BattleVfxLayerProps {
   urgent: boolean;
   itemCutInText: string | null;
   showSlashFx: boolean;
+  hitStopKey?: number;
   floatingRewards?: FloatingRewardItem[];
+  scoreBreakdown?: FloatingScoreBreakdownPopup | null;
 }
 
 // Straight-Ahead curved firework particles with staggered delays & varied sizes (Principle 4 + 7 + 10)
@@ -155,7 +174,9 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
   urgent,
   itemCutInText,
   showSlashFx,
+  hitStopKey = 0,
   floatingRewards = [],
+  scoreBreakdown = null,
 }) => {
   const elMeta = ELEMENT_META[monster.element];
   const driveAssetsVersion = useDriveAssetsVersion();
@@ -301,6 +322,16 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
         </>
       )}
 
+      {/* 5b. 60ms Dramatic Combo >= 3 / Shield Break Hit-Stop Flash + Radial Shockwave */}
+      {hitStopKey > 0 && (
+        <div key={`hitstop-${hitStopKey}`} className="pointer-events-none absolute inset-0 z-40">
+          <div className="animate-hit-stop absolute inset-0 bg-gradient-to-tr from-amber-200/75 via-white/85 to-sky-200/75" />
+          <div className="absolute left-[68%] top-[34%] -translate-x-1/2 -translate-y-1/2">
+            <div className="animate-shockwave h-44 w-44 rounded-full border-[5px] border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.9)]" />
+          </div>
+        </div>
+      )}
+
       {/* 6. Shield Shatter Burst + Hit Flash */}
       {phase === 'SHIELD_BREAK' && (
         <>
@@ -379,6 +410,61 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* 11. Curved Score Breakdown Flying from Monster Pedestal -> Active Team Scoreboard */}
+      {scoreBreakdown && (
+        <div
+          key={scoreBreakdown.id}
+          className="animate-curved-score-fly absolute left-[64%] top-[28%] z-50 -translate-x-1/2 flex flex-col items-center gap-1.5"
+          style={
+            {
+              '--fly-tx':
+                scoreBreakdown.targetSide === 'team1'
+                  ? '-46vw'
+                  : scoreBreakdown.targetSide === 'team2'
+                    ? '-30vw'
+                    : scoreBreakdown.targetSide === 'left'
+                      ? '-42vw'
+                      : '-14vw',
+            } as React.CSSProperties
+          }
+        >
+          <div
+            className={`font-display text-3xl xl:text-5xl font-black tracking-tight tabular-nums whitespace-nowrap ${
+              scoreBreakdown.breakdown.isPenalty
+                ? 'text-rose-400 drop-shadow-[0_4px_20px_rgba(244,63,94,0.95)]'
+                : 'text-amber-300 drop-shadow-[0_4px_22px_rgba(250,204,21,0.95)]'
+            }`}
+            style={
+              !scoreBreakdown.breakdown.isPenalty && scoreBreakdown.accentColor
+                ? { textShadow: `0 0 24px ${scoreBreakdown.accentColor}` }
+                : undefined
+            }
+          >
+            {scoreBreakdown.breakdown.totalPoints > 0
+              ? `+${scoreBreakdown.breakdown.totalPoints} ĐIỂM`
+              : `${scoreBreakdown.breakdown.totalPoints} ĐIỂM`}
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
+            {scoreBreakdown.breakdown.chips.map((chip, idx) => (
+              <span
+                key={idx}
+                className={`rounded-md border px-2.5 py-1 text-xs xl:text-sm font-extrabold backdrop-blur-md whitespace-nowrap shadow-lg ${
+                  chip.tone === 'penalty'
+                    ? 'bg-rose-950/90 border-rose-400/80 text-rose-200'
+                    : chip.tone === 'speed'
+                      ? 'bg-sky-950/90 border-sky-300/80 text-sky-200'
+                      : chip.tone === 'combo'
+                        ? 'bg-orange-950/90 border-orange-300/80 text-orange-200'
+                        : 'bg-slate-950/90 border-amber-300/80 text-amber-200'
+                }`}
+              >
+                {chip.label}
+              </span>
+            ))}
+          </div>
         </div>
       )}
     </div>

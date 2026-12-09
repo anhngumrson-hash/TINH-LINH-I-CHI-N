@@ -16,7 +16,11 @@ export type SpecialAssetKey =
   | 'cutin_boss_forest'
   | 'cutin_boss_tech'
   | 'cutin_boss_ice'
-  | 'cutin_boss_cosmos';
+  | 'cutin_boss_cosmos'
+  | 'mascot_dragon'
+  | 'mascot_phoenix'
+  | 'mascot_tiger'
+  | 'mascot_fox';
 
 const DRIVE_ASSETS_CACHE_KEY = 'anime_quiz_drive_media_assets_v2';
 const DRIVE_ASSETS_URL_KEY = 'anime_quiz_drive_assets_url_v1';
@@ -138,17 +142,31 @@ const BACKGROUND_ALIASES: Record<string, BackgroundAssetKey> = {
   worldmap: 'world_map',
   map: 'world_map',
   bg_forest: 'forest',
+  region_forest: 'forest',
+  map_forest: 'forest',
   forest: 'forest',
   bg_cyber: 'cyber',
   bg_tech: 'cyber',
+  region_cyber: 'cyber',
+  region_tech: 'cyber',
+  map_cyber: 'cyber',
+  map_tech: 'cyber',
   cyber: 'cyber',
   tech: 'cyber',
   bg_glacier: 'glacier',
   bg_ice: 'glacier',
+  region_glacier: 'glacier',
+  region_ice: 'glacier',
+  map_glacier: 'glacier',
+  map_ice: 'glacier',
   glacier: 'glacier',
   ice: 'glacier',
   bg_temple: 'temple',
   bg_cosmos: 'temple',
+  region_temple: 'temple',
+  region_cosmos: 'temple',
+  map_temple: 'temple',
+  map_cosmos: 'temple',
   temple: 'temple',
   cosmos: 'temple',
   bg_shop: 'shop',
@@ -168,6 +186,14 @@ const UI_ALIASES: Record<string, UiAssetKey> = {
   orb_normal: 'captureOrb',
   orb: 'captureOrb',
   capture_orb: 'captureOrb',
+  item_pokeball_basic: 'pokeballBasic',
+  pokeball_basic: 'pokeballBasic',
+  item_pokeball_great: 'pokeballGreat',
+  pokeball_great: 'pokeballGreat',
+  great_ball: 'pokeballGreat',
+  item_pokeball_master: 'pokeballMaster',
+  pokeball_master: 'pokeballMaster',
+  master_ball: 'pokeballMaster',
   item_fifty_fifty: 'itemFiftyFifty',
   item_5050: 'itemFiftyFifty',
   fifty_fifty: 'itemFiftyFifty',
@@ -175,6 +201,14 @@ const UI_ALIASES: Record<string, UiAssetKey> = {
   item_time_crystal: 'itemTimeCrystal',
   item_time: 'itemTimeCrystal',
   time_crystal: 'itemTimeCrystal',
+  item_time_freeze: 'itemTimeFreeze',
+  time_freeze: 'itemTimeFreeze',
+  item_hint_lens: 'itemHintLens',
+  hint_lens: 'itemHintLens',
+  item_combo_shield: 'itemComboShield',
+  combo_shield: 'itemComboShield',
+  item_double_score: 'itemDoubleScore',
+  double_score: 'itemDoubleScore',
   item_stasis_net: 'itemStasisNet',
   item_trap: 'itemStasisNet',
   stasis_net: 'itemStasisNet',
@@ -192,6 +226,14 @@ const SPECIAL_ALIASES: Record<string, SpecialAssetKey> = {
   cutin_boss_glacier: 'cutin_boss_ice',
   cutin_boss_cosmos: 'cutin_boss_cosmos',
   cutin_boss_temple: 'cutin_boss_cosmos',
+  mascot_dragon: 'mascot_dragon',
+  dragon_mascot: 'mascot_dragon',
+  mascot_phoenix: 'mascot_phoenix',
+  phoenix_mascot: 'mascot_phoenix',
+  mascot_tiger: 'mascot_tiger',
+  tiger_mascot: 'mascot_tiger',
+  mascot_fox: 'mascot_fox',
+  fox_mascot: 'mascot_fox',
 };
 
 const REGION_TO_CUTIN: Record<RegionId, SpecialAssetKey> = {

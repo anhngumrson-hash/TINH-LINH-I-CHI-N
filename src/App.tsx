@@ -9,7 +9,7 @@ import { SettingsScreen } from './components/screens/SettingsScreen';
 import { ShopScreen } from './components/screens/ShopScreen';
 import { TITLE_MENU_ITEMS, TitleScreen } from './components/screens/TitleScreen';
 import { WorldMapScreen } from './components/screens/WorldMapScreen';
-import { ASSETS_CONFIG } from './config/assetsConfig';
+import { ASSETS_CONFIG, getTeamMascot } from './config/assetsConfig';
 import {
   DEFAULT_ACTIVE_SELECTION,
   filterQuestionsBySelection,
@@ -35,6 +35,7 @@ import { DEFAULT_SAVE_DATA, loadSaveData, persistSaveData } from './services/sav
 import {
   ActiveTestSelection,
   AudioSettings,
+  CaptureOrbTier,
   DriveSyncStatus,
   Monster,
   PartyConfig,
@@ -46,6 +47,7 @@ import {
   ShopItemId,
   TeachingSettings,
 } from './types/game';
+import { resolveTieBySubstats } from './utils/scoringEngine';
 
 interface AnimeToastState {
   id: number;
@@ -71,11 +73,13 @@ export default function App() {
 
   const battleControllerRef = useRef<{
     selectAnswer: (idx: 0 | 1 | 2 | 3) => void;
-    useItem: (item: Exclude<ShopItemId, 'orb'>) => void;
+    selectOrbTier: (tier: CaptureOrbTier) => void;
+    useItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => void;
     confirmContinue: () => void;
     readQuestion: () => void;
     togglePassageZoom: () => void;
     toggleTranscript: () => void;
+    teacherAdjustTeamScore: (teamIndex: 0 | 1, delta: number) => void;
     handleEscape: () => boolean;
   } | null>(null);
 
@@ -351,6 +355,16 @@ export default function App() {
     setSave((prev) => ({ ...prev, teaching: next }));
   }, []);
 
+  const handleToggleAutoRead = useCallback(() => {
+    setSave((prev) => ({
+      ...prev,
+      teaching: {
+        ...prev.teaching,
+        ttsAutoRead: !prev.teaching.ttsAutoRead,
+      },
+    }));
+  }, []);
+
   const handleToggleQuestionOrder = useCallback(() => {
     setSave((prev) => ({
       ...prev,
@@ -423,20 +437,31 @@ export default function App() {
           ...prev,
           currentRound: 1,
           activeTeamIndex: 0,
+          suddenDeath: false,
+          suddenDeathWinnerId: undefined,
+          tieBreakReason: undefined,
           teams: [
             {
               ...prev.teams[0],
               score: 0,
               capturedCount: 0,
               combo: 0,
+              streak: 0,
+              maxStreak: 0,
               correctCount: 0,
+              totalTurns: 0,
+              capturedMonsters: [],
             },
             {
               ...prev.teams[1],
               score: 0,
               capturedCount: 0,
               combo: 0,
+              streak: 0,
+              maxStreak: 0,
               correctCount: 0,
+              totalTurns: 0,
+              capturedMonsters: [],
             },
           ],
         };
@@ -497,28 +522,43 @@ export default function App() {
 
   // Start Party 2-Team Match (seamless through active test without resetting solo progress unless desired)
   const handleStartPartyMatch = useCallback((config: PartyConfig) => {
+    const mascot1 = getTeamMascot(config.team1MascotId);
+    const mascot2 = getTeamMascot(config.team2MascotId);
     const initialMatch: PartyMatchState = {
       config,
       currentRound: 1,
       activeTeamIndex: 0,
+      suddenDeath: false,
+      suddenDeathWinnerId: undefined,
+      tieBreakReason: undefined,
       teams: [
         {
           id: 1,
           name: config.team1Name,
-          color: '#38BDF8',
+          color: mascot1.primaryColor,
+          mascotId: mascot1.id,
           score: 0,
           capturedCount: 0,
           combo: 0,
+          streak: 0,
+          maxStreak: 0,
           correctCount: 0,
+          totalTurns: 0,
+          capturedMonsters: [],
         },
         {
           id: 2,
           name: config.team2Name,
-          color: '#FB7185',
+          color: mascot2.primaryColor,
+          mascotId: mascot2.id,
           score: 0,
           capturedCount: 0,
           combo: 0,
+          streak: 0,
+          maxStreak: 0,
           correctCount: 0,
+          totalTurns: 0,
+          capturedMonsters: [],
         },
       ],
     };
@@ -528,12 +568,61 @@ export default function App() {
     setScreen('battle');
   }, []);
 
+  // Sudden Death Tie-Breaker: 1 decisive question — first team to answer right wins immediately!
+  const handleStartSuddenDeath = useCallback(() => {
+    setPartyMatch((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        suddenDeath: true,
+        suddenDeathWinnerId: undefined,
+        tieBreakReason: undefined,
+        activeTeamIndex: prev.activeTeamIndex === 0 ? 1 : 0,
+      };
+    });
+    setBattleMode('party');
+    setScreen('battle');
+    showAnimeToast(
+      'ok',
+      '⚡ VÒNG PHỤ SUDDEN DEATH! Đội trả lời đúng câu hỏi quyết định sẽ Vô Địch ngay lập tức!'
+    );
+  }, [showAnimeToast]);
+
+  // Resolve Tie by Substats (Bosses -> Total Monsters -> Correct Count -> Max Streak)
+  const handleResolveTieBySubstats = useCallback(() => {
+    setPartyMatch((prev) => {
+      if (!prev) return prev;
+      const { winner, reason } = resolveTieBySubstats(prev.teams[0], prev.teams[1]);
+      return {
+        ...prev,
+        suddenDeath: false,
+        suddenDeathWinnerId: winner?.id,
+        tieBreakReason: reason,
+      };
+    });
+    audioEngine.playSfx('capture_success');
+  }, []);
+
   // Solo Battle Resource & Progression Callbacks
-  const handleConsumeOrb = useCallback(() => {
-    setSave((prev) => ({
-      ...prev,
-      inventory: { ...prev.inventory, orbs: Math.max(0, prev.inventory.orbs - 1) },
-    }));
+  const handleConsumeOrb = useCallback((tier: CaptureOrbTier = 'basic') => {
+    setSave((prev) => {
+      if (tier === 'master' && prev.inventory.master_orb > 0) {
+        return {
+          ...prev,
+          inventory: { ...prev.inventory, master_orb: Math.max(0, prev.inventory.master_orb - 1) },
+        };
+      }
+      if (tier === 'great' && prev.inventory.great_orb > 0) {
+        return {
+          ...prev,
+          inventory: { ...prev.inventory, great_orb: Math.max(0, prev.inventory.great_orb - 1) },
+        };
+      }
+      return {
+        ...prev,
+        inventory: { ...prev.inventory, orbs: Math.max(0, prev.inventory.orbs - 1) },
+      };
+    });
   }, []);
 
   const handleConsumeHeart = useCallback(() => {
@@ -544,7 +633,7 @@ export default function App() {
   }, []);
 
   const handleConsumeSupportItem = useCallback(
-    (item: Exclude<ShopItemId, 'orb'>): boolean => {
+    (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>): boolean => {
       if (save.inventory[item] <= 0) return false;
       setSave((prev) => ({
         ...prev,
@@ -696,13 +785,20 @@ export default function App() {
         if (action === 'read_tts') ctrl.readQuestion();
         else if (action === 'toggle_passage_zoom') ctrl.togglePassageZoom();
         else if (action === 'toggle_transcript') ctrl.toggleTranscript();
+        else if (action === 'teacher_bonus_t1') ctrl.teacherAdjustTeamScore(0, 50);
+        else if (action === 'teacher_bonus_t2') ctrl.teacherAdjustTeamScore(1, 50);
         else if (action === 'ans_0') ctrl.selectAnswer(0);
         else if (action === 'ans_1') ctrl.selectAnswer(1);
         else if (action === 'ans_2') ctrl.selectAnswer(2);
         else if (action === 'ans_3') ctrl.selectAnswer(3);
-        else if (action === 'item_q') ctrl.useItem('fifty_fifty');
-        else if (action === 'item_w') ctrl.useItem('time_crystal');
-        else if (action === 'item_e') ctrl.useItem('stasis_net');
+        else if (action === 'item_q') ctrl.selectOrbTier('basic');
+        else if (action === 'item_w') ctrl.selectOrbTier('great');
+        else if (action === 'item_e') ctrl.selectOrbTier('master');
+        else if (action === 'item_fifty') ctrl.useItem('fifty_fifty');
+        else if (action === 'item_time') ctrl.useItem('time_crystal');
+        else if (action === 'item_hint') ctrl.useItem('hint_lens');
+        else if (action === 'item_combo_shield') ctrl.useItem('combo_shield');
+        else if (action === 'item_double_score') ctrl.useItem('double_score');
         else if (action === 'confirm') ctrl.confirmContinue();
         return;
       }
@@ -795,6 +891,9 @@ export default function App() {
           save={save}
           match={partyMatch}
           onPlayAgain={() => handleStartPartyMatch(partyMatch.config)}
+          onStartSuddenDeath={handleStartSuddenDeath}
+          onResolveTieBySubstats={handleResolveTieBySubstats}
+          onChangeSetup={() => setScreen('party_setup')}
           onGoHome={() => setScreen('title')}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
@@ -806,7 +905,7 @@ export default function App() {
     if (screen === 'battle') {
       return (
         <BattleStageScreen
-          key={`${battleMode}_${activeBattleRegion}_${save.activeSelection.className}_${save.activeSelection.testName}`}
+          key={`${battleMode}_${activeBattleRegion}_${save.activeSelection.className}_${save.activeSelection.testName}_${partyMatch?.suddenDeath ? 'sd' : 'reg'}`}
           mode={battleMode}
           regionId={activeBattleRegion}
           save={save}
@@ -817,6 +916,7 @@ export default function App() {
             setPartyMatch(finalMatch);
             setScreen('party_victory');
           }}
+          onShowToast={showAnimeToast}
           onConsumeOrb={handleConsumeOrb}
           onConsumeHeart={handleConsumeHeart}
           onConsumeSupportItem={handleConsumeSupportItem}
@@ -830,6 +930,7 @@ export default function App() {
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           onToggleMute={handleToggleMute}
+          onToggleAutoRead={handleToggleAutoRead}
           registerBattleController={(ctrl) => {
             battleControllerRef.current = ctrl;
           }}

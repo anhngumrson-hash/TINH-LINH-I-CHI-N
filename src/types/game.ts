@@ -1,3 +1,5 @@
+import type { TeamMascotId } from '../config/assetsConfig';
+
 export type ElementType = 'grass' | 'electric' | 'ice' | 'fire' | 'cosmic';
 
 export type RegionId = 'forest' | 'cyber' | 'glacier' | 'temple';
@@ -15,7 +17,18 @@ export type ScreenId =
   | 'questions'
   | 'settings';
 
-export type ShopItemId = 'orb' | 'fifty_fifty' | 'time_crystal' | 'stasis_net';
+export type ShopItemId =
+  | 'orb'
+  | 'great_orb'
+  | 'master_orb'
+  | 'fifty_fifty'
+  | 'time_crystal'
+  | 'hint_lens'
+  | 'combo_shield'
+  | 'double_score'
+  | 'stasis_net';
+
+export type CaptureOrbTier = 'basic' | 'great' | 'master';
 
 export interface RegionInfo {
   id: RegionId;
@@ -175,12 +188,18 @@ export interface TeachingSettings {
   ttsVoiceName?: string; // Tên giọng hệ thống (trống = tự chọn giọng Anh-Anh tự nhiên nhất)
   ttsAutoRead: boolean; // Tự động đọc câu hỏi khi quái thú xuất hiện
   autoSyncDriveOnStartup: boolean; // Tự động đồng bộ Google Drive mỗi khi mở game (Mặc định: Bật)
+  wrongAnswerPenalty: boolean; // Phạt trừ 50 điểm khi trả lời sai (Mặc định: Tắt)
 }
 
 export interface Inventory {
   orbs: number;
+  great_orb: number;
+  master_orb: number;
   fifty_fifty: number;
   time_crystal: number;
+  hint_lens: number;
+  combo_shield: number;
+  double_score: number;
   stasis_net: number;
 }
 
@@ -211,17 +230,24 @@ export interface PartyTeam {
   id: 1 | 2;
   name: string;
   color: string;
+  mascotId: TeamMascotId;
   score: number;
   capturedCount: number;
   combo: number;
+  streak: number;
+  maxStreak: number;
   correctCount: number;
+  totalTurns: number;
+  capturedMonsters: string[];
 }
 
 export interface PartyConfig {
-  totalRounds: 10 | 16 | 24;
+  totalRounds: 8 | 12 | 16 | 24;
   regionMode: 'all' | RegionId;
   team1Name: string;
   team2Name: string;
+  team1MascotId: TeamMascotId;
+  team2MascotId: TeamMascotId;
 }
 
 export interface PartyMatchState {
@@ -229,6 +255,9 @@ export interface PartyMatchState {
   currentRound: number; // 1..totalRounds
   activeTeamIndex: 0 | 1;
   teams: [PartyTeam, PartyTeam];
+  suddenDeath?: boolean;
+  suddenDeathWinnerId?: 1 | 2;
+  tieBreakReason?: string;
 }
 
 export type BattlePhase =

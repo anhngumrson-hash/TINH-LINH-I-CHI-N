@@ -924,12 +924,34 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                             <span aria-hidden="true" className="text-slate-600">·</span>
                             <span className="text-slate-500 font-mono text-[10px]">{q.id}</span>
                           </div>
-                          <div className="text-sm font-bold text-white leading-snug">
+                          <div className="text-sm font-bold text-white leading-snug whitespace-normal break-words">
                             {q.question}
                           </div>
-                          <div className="text-xs text-emerald-300 font-semibold">
-                            Đáp án đúng [{['A', 'B', 'C', 'D'][q.correctIndex]}]: {opts[q.correctIndex]}
+                          <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-4 gap-y-1 pt-0.5 text-xs">
+                            {opts.map((optText, oIdx) => {
+                              const isRight = oIdx === q.correctIndex;
+                              return (
+                                <div
+                                  key={oIdx}
+                                  className={`whitespace-normal break-words leading-snug ${
+                                    isRight
+                                      ? 'text-emerald-300 font-bold'
+                                      : 'text-slate-300 font-medium'
+                                  }`}
+                                >
+                                  <span className="font-display mr-1">
+                                    {['A', 'B', 'C', 'D'][oIdx]}.
+                                  </span>
+                                  <span>{optText}</span>
+                                </div>
+                              );
+                            })}
                           </div>
+                          {q.explanation && (
+                            <div className="text-[11px] text-slate-400 leading-snug whitespace-normal break-words pt-0.5">
+                              Giải thích: {q.explanation}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0 pt-1">

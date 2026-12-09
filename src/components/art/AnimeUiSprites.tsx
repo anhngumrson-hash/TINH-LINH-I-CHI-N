@@ -23,6 +23,7 @@ interface CaptureOrbProps {
   glowing?: boolean;
   cracked?: boolean;
   locked?: boolean;
+  orbTier?: 'basic' | 'great' | 'master';
 }
 
 export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
@@ -30,18 +31,36 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
   glowing = false,
   cracked = false,
   locked = false,
+  orbTier = 'basic',
 }) => {
   const version = useDriveAssetsVersion();
   const preferUltra = glowing || locked;
   const candidates = useMemo(() => {
     void version;
+    if (orbTier === 'master') {
+      return [
+        ...driveAssetStore.getUiCandidates('pokeballMaster'),
+        ...driveAssetStore.getSpecialCandidates('orb_ultra'),
+        ...driveAssetStore.getUiCandidates('captureOrb'),
+      ];
+    }
+    if (orbTier === 'great') {
+      return [
+        ...driveAssetStore.getUiCandidates('pokeballGreat'),
+        ...driveAssetStore.getUiCandidates('captureOrb'),
+      ];
+    }
     return preferUltra
       ? [
           ...driveAssetStore.getSpecialCandidates('orb_ultra'),
+          ...driveAssetStore.getUiCandidates('pokeballBasic'),
           ...driveAssetStore.getUiCandidates('captureOrb'),
         ]
-      : driveAssetStore.getUiCandidates('captureOrb');
-  }, [preferUltra, version]);
+      : [
+          ...driveAssetStore.getUiCandidates('pokeballBasic'),
+          ...driveAssetStore.getUiCandidates('captureOrb'),
+        ];
+  }, [orbTier, preferUltra, version]);
 
   const { src, handleError } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
@@ -52,34 +71,46 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
     return (
       <img
         src={src}
-        alt="Cầu Thu Phục"
+        alt={orbTier === 'master' ? 'Cầu Huyền Thoại' : orbTier === 'great' ? 'Cầu Siêu Cấp' : 'Cầu Thu Phục'}
         referrerPolicy="no-referrer"
         onError={handleError}
         className={`${className} object-contain ${
           locked
             ? 'drop-shadow-[0_0_20px_rgba(52,211,153,0.95)]'
-            : glowing
-              ? 'drop-shadow-[0_0_16px_rgba(56,189,248,0.85)]'
-              : ''
+            : orbTier === 'master'
+              ? 'drop-shadow-[0_0_18px_rgba(192,132,252,0.95)]'
+              : orbTier === 'great'
+                ? 'drop-shadow-[0_0_16px_rgba(250,204,21,0.9)]'
+                : glowing
+                  ? 'drop-shadow-[0_0_16px_rgba(56,189,248,0.85)]'
+                  : ''
         }`}
       />
     );
   }
 
+  const gradId = `orbTop_${orbTier}_${locked ? 'locked' : 'std'}`;
+  const topLight =
+    locked ? '#6ee7b7' : orbTier === 'master' ? '#e879f9' : orbTier === 'great' ? '#fde047' : '#38bdf8';
+  const topMid =
+    locked ? '#059669' : orbTier === 'master' ? '#7c3aed' : orbTier === 'great' ? '#ea580c' : '#1d4ed8';
+  const bandAccent =
+    locked ? '#34d399' : orbTier === 'master' ? '#f0abfc' : orbTier === 'great' ? '#facc15' : '#38bdf8';
+
   return (
     <svg viewBox="0 0 120 120" className={className} aria-label="Cầu Thu Phục">
       <defs>
-        <radialGradient id="orbTop" cx="35%" cy="28%" r="70%">
-          <stop offset="0%" stopColor={locked ? '#6ee7b7' : '#38bdf8'} />
-          <stop offset="60%" stopColor={locked ? '#059669' : '#1d4ed8'} />
+        <radialGradient id={gradId} cx="35%" cy="28%" r="70%">
+          <stop offset="0%" stopColor={topLight} />
+          <stop offset="60%" stopColor={topMid} />
           <stop offset="100%" stopColor="#0f172a" />
         </radialGradient>
-        <radialGradient id="orbBottom" cx="50%" cy="75%" r="65%">
+        <radialGradient id={`orbBottom_${orbTier}`} cx="50%" cy="75%" r="65%">
           <stop offset="0%" stopColor="#f8fafc" />
           <stop offset="75%" stopColor="#cbd5e1" />
           <stop offset="100%" stopColor="#64748b" />
         </radialGradient>
-        <filter id="orbGlow">
+        <filter id={`orbGlow_${orbTier}`}>
           <feGaussianBlur stdDeviation="3.5" result="blur" />
           <feMerge>
             <feMergeNode in="blur" />
@@ -88,42 +119,50 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
         </filter>
       </defs>
 
-      {/* Outer Halo */}
-      {(glowing || locked) && (
+      {(glowing || locked || orbTier !== 'basic') && (
         <circle
           cx="60"
           cy="60"
           r="54"
           fill="none"
-          stroke={locked ? '#34d399' : '#38bdf8'}
+          stroke={bandAccent}
           strokeWidth="4"
-          opacity="0.7"
-          filter="url(#orbGlow)"
+          opacity="0.72"
+          filter={`url(#orbGlow_${orbTier})`}
         />
       )}
 
-      {/* Top Hemisphere */}
-      <path d="M12 60 A48 48 0 0 1 108 60 Z" fill="url(#orbTop)" stroke="#090d1a" strokeWidth="4" />
-      {/* Bottom Hemisphere */}
-      <path d="M12 60 A48 48 0 0 0 108 60 Z" fill="url(#orbBottom)" stroke="#090d1a" strokeWidth="4" />
-      {/* Specular highlight */}
-      <ellipse cx="42" cy="36" rx="14" ry="8" fill="#ffffff" opacity="0.45" transform="rotate(-24 42 36)" />
-      {/* Energy Band */}
+      <path d="M12 60 A48 48 0 0 1 108 60 Z" fill={`url(#${gradId})`} stroke="#090d1a" strokeWidth="4" />
+      <path d="M12 60 A48 48 0 0 0 108 60 Z" fill={`url(#orbBottom_${orbTier})`} stroke="#090d1a" strokeWidth="4" />
+      {/* Great Orb Wing Stripes */}
+      {orbTier === 'great' && (
+        <>
+          <path d="M24 34 L44 48 L36 54 L18 44 Z" fill="#fef08a" stroke="#7c2d12" strokeWidth="1.8" />
+          <path d="M96 34 L76 48 L84 54 L102 44 Z" fill="#fef08a" stroke="#7c2d12" strokeWidth="1.8" />
+        </>
+      )}
+      {/* Master Orb Imperial M Crest & Gems */}
+      {orbTier === 'master' && (
+        <>
+          <circle cx="32" cy="36" r="8" fill="#f472b6" stroke="#fdf4ff" strokeWidth="2" />
+          <circle cx="88" cy="36" r="8" fill="#f472b6" stroke="#fdf4ff" strokeWidth="2" />
+          <path d="M46 42 L52 24 L60 36 L68 24 L74 42" fill="none" stroke="#fde047" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+      <ellipse cx="42" cy="36" rx="14" ry="8" fill="#ffffff" opacity="0.4" transform="rotate(-24 42 36)" />
       <rect x="11" y="54" width="98" height="12" fill="#0f172a" />
-      <line x1="16" y1="60" x2="104" y2="60" stroke={locked ? '#34d399' : '#38bdf8'} strokeWidth="2.5" opacity="0.85" />
-      {/* Center Button */}
+      <line x1="16" y1="60" x2="104" y2="60" stroke={bandAccent} strokeWidth="2.8" opacity="0.9" />
       <circle cx="60" cy="60" r="16" fill="#0f172a" stroke="#e2e8f0" strokeWidth="3" />
       <circle
         cx="60"
         cy="60"
         r="9"
-        fill={cracked ? '#ef4444' : locked ? '#34d399' : glowing ? '#fde047' : '#38bdf8'}
-        filter={glowing || cracked || locked ? 'url(#orbGlow)' : undefined}
+        fill={cracked ? '#ef4444' : locked ? '#34d399' : orbTier === 'master' ? '#fde047' : orbTier === 'great' ? '#facc15' : glowing ? '#fde047' : '#38bdf8'}
+        filter={glowing || cracked || locked || orbTier !== 'basic' ? `url(#orbGlow_${orbTier})` : undefined}
       />
 
-      {/* Glowing Cracks on Fail */}
       {cracked && (
-        <g stroke="#fb7185" strokeWidth="3.5" fill="none" strokeLinecap="round" filter="url(#orbGlow)">
+        <g stroke="#fb7185" strokeWidth="3.5" fill="none" strokeLinecap="round" filter={`url(#orbGlow_${orbTier})`}>
           <path d="M48 48 L34 28 L22 36" />
           <path d="M72 48 L88 26 L98 38" />
           <path d="M52 72 L38 92 L26 84" />
@@ -265,13 +304,45 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
   itemId,
   className = 'w-10 h-10',
 }) => {
-  const keyMap: Record<ShopItemId, UiAssetKey> = {
-    orb: 'captureOrb',
-    fifty_fifty: 'itemFiftyFifty',
-    time_crystal: 'itemTimeCrystal',
-    stasis_net: 'itemStasisNet',
-  };
-  const { src, onError } = useUiAssetSrc(keyMap[itemId]);
+  const version = useDriveAssetsVersion();
+  const candidates = useMemo(() => {
+    void version;
+    switch (itemId) {
+      case 'orb':
+        return [
+          ...driveAssetStore.getUiCandidates('pokeballBasic'),
+          ...driveAssetStore.getUiCandidates('captureOrb'),
+        ];
+      case 'great_orb':
+        return driveAssetStore.getUiCandidates('pokeballGreat');
+      case 'master_orb':
+        return [
+          ...driveAssetStore.getUiCandidates('pokeballMaster'),
+          ...driveAssetStore.getSpecialCandidates('orb_ultra'),
+        ];
+      case 'fifty_fifty':
+        return driveAssetStore.getUiCandidates('itemFiftyFifty');
+      case 'time_crystal':
+        return [
+          ...driveAssetStore.getUiCandidates('itemTimeFreeze'),
+          ...driveAssetStore.getUiCandidates('itemTimeCrystal'),
+        ];
+      case 'hint_lens':
+        return driveAssetStore.getUiCandidates('itemHintLens');
+      case 'combo_shield':
+        return driveAssetStore.getUiCandidates('itemComboShield');
+      case 'double_score':
+        return driveAssetStore.getUiCandidates('itemDoubleScore');
+      case 'stasis_net':
+      default:
+        return driveAssetStore.getUiCandidates('itemStasisNet');
+    }
+  }, [itemId, version]);
+
+  const { src, handleError } = useTransparentSprite(candidates, {
+    removeInteriorPureWhite: false,
+    autoTrim: true,
+  });
 
   if (src) {
     return (
@@ -279,25 +350,31 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
         src={src}
         alt={itemId}
         referrerPolicy="no-referrer"
-        onError={onError}
+        onError={handleError}
         className={`${className} object-contain`}
       />
     );
   }
 
   if (itemId === 'orb') {
-    return <CaptureOrbSprite className={className} />;
+    return <CaptureOrbSprite className={className} orbTier="basic" />;
+  }
+  if (itemId === 'great_orb') {
+    return <CaptureOrbSprite className={className} orbTier="great" />;
+  }
+  if (itemId === 'master_orb') {
+    return <CaptureOrbSprite className={className} orbTier="master" />;
   }
 
   if (itemId === 'fifty_fifty') {
     return (
-      <svg viewBox="0 0 64 64" className={className} aria-label="Cầu 50/50">
-        <circle cx="32" cy="32" r="24" fill="#1e1b4b" stroke="#f59e0b" strokeWidth="3" />
+      <svg viewBox="0 0 64 64" className={className} aria-label="Trợ Giúp 50/50">
+        <circle cx="32" cy="32" r="24" fill="#1e1b4b" stroke="#f59e0b" strokeWidth="3.5" />
         <path d="M12 52 L52 12" stroke="#fde047" strokeWidth="5" strokeLinecap="round" />
-        <text x="19" y="29" fill="#fde047" fontSize="13" fontWeight="800" fontFamily="Montserrat, sans-serif">
+        <text x="16" y="29" fill="#fde047" fontSize="13" fontWeight="900" fontFamily="Montserrat, sans-serif">
           50
         </text>
-        <text x="33" y="47" fill="#38bdf8" fontSize="13" fontWeight="800" fontFamily="Montserrat, sans-serif">
+        <text x="33" y="47" fill="#38bdf8" fontSize="13" fontWeight="900" fontFamily="Montserrat, sans-serif">
           50
         </text>
       </svg>
@@ -306,10 +383,69 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
 
   if (itemId === 'time_crystal') {
     return (
-      <svg viewBox="0 0 64 64" className={className} aria-label="Tinh Thể Thời Gian">
-        <polygon points="32,6 52,24 44,56 20,56 12,24" fill="#0284c7" stroke="#bae6fd" strokeWidth="3" />
-        <polygon points="32,12 44,26 32,50 20,26" fill="#38bdf8" opacity="0.85" />
-        <path d="M32 22 V34 L40 38" fill="none" stroke="#ffffff" strokeWidth="3.5" strokeLinecap="round" />
+      <svg viewBox="0 0 64 64" className={className} aria-label="Đồng Hồ Ngưng Đọng">
+        <circle cx="32" cy="34" r="22" fill="#0c4a6e" stroke="#7dd3fc" strokeWidth="3.5" />
+        <rect x="26" y="6" width="12" height="6" rx="2" fill="#bae6fd" />
+        <line x1="32" y1="12" x2="32" y2="16" stroke="#bae6fd" strokeWidth="3" />
+        <circle cx="32" cy="34" r="15" fill="#0284c7" opacity="0.85" />
+        <path d="M32 23 V34 L41 39" fill="none" stroke="#ffffff" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="48" cy="18" r="5" fill="#e0f2fe" />
+      </svg>
+    );
+  }
+
+  if (itemId === 'hint_lens') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-label="Lăng Kính Gợi Ý">
+        <circle cx="28" cy="28" r="18" fill="#312e81" stroke="#fde047" strokeWidth="4" />
+        <circle cx="28" cy="28" r="12" fill="#38bdf8" opacity="0.45" />
+        <path d="M22 23 Q26 18 32 20" fill="none" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
+        <line x1="41" y1="41" x2="56" y2="56" stroke="#f59e0b" strokeWidth="6" strokeLinecap="round" />
+        <polygon points="28,17 30,24 37,26 30,28 28,35 26,28 19,26 26,24" fill="#fef08a" />
+      </svg>
+    );
+  }
+
+  if (itemId === 'combo_shield') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-label="Khiên Bảo Vệ Combo">
+        <path
+          d="M32 7 L54 16 V32 C54 45 44 54 32 58 C20 54 10 45 10 32 V16 Z"
+          fill="#065f46"
+          stroke="#34d399"
+          strokeWidth="3.5"
+        />
+        <path
+          d="M32 14 L47 20 V31 C47 41 40 47 32 51 C24 47 17 41 17 31 V20 Z"
+          fill="#10b981"
+          opacity="0.7"
+        />
+        <path d="M34 20 L24 34 H32 L30 45 L41 30 H33 Z" fill="#fef08a" />
+      </svg>
+    );
+  }
+
+  if (itemId === 'double_score') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-label="Bùa Nhân Đôi Điểm">
+        <polygon
+          points="32,5 56,22 47,56 17,56 8,22"
+          fill="#7c2d12"
+          stroke="#facc15"
+          strokeWidth="3.5"
+        />
+        <polygon points="32,12 49,25 42,50 22,50 15,25" fill="#ea580c" opacity="0.85" />
+        <text
+          x="32"
+          y="41"
+          textAnchor="middle"
+          fill="#fef08a"
+          fontSize="20"
+          fontWeight="900"
+          fontFamily="Montserrat, sans-serif"
+        >
+          ×2
+        </text>
       </svg>
     );
   }

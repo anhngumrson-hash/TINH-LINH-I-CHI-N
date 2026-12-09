@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   Coins,
   FileText,
@@ -10,9 +11,13 @@ import {
   Shield,
   Sparkles,
   Star,
+  Trophy,
   Volume2,
+  VolumeX,
   XCircle,
+  Zap,
 } from 'lucide-react';
+import { getTeamMascot } from '../../config/assetsConfig';
 import { getQuestionOptions, getSelectionKey } from '../../data/questions';
 import { REGION_MAP } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
@@ -25,6 +30,7 @@ import { questionDeck } from '../../services/questionDeck';
 import { ttsService } from '../../services/ttsService';
 import {
   BattlePhase,
+  CaptureOrbTier,
   ELEMENT_META,
   Monster,
   PartyMatchState,
@@ -34,15 +40,23 @@ import {
   SaveData,
   ShopItemId,
 } from '../../types/game';
-import { CaptureOrbSprite, ItemSprite, TrainerAvatarSprite } from '../art/AnimeUiSprites';
+import { CaptureOrbSprite, TrainerAvatarSprite } from '../art/AnimeUiSprites';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
+import { TeamMascotArtwork } from '../art/TeamMascotArtwork';
 import {
   BattleVfxLayer,
   CircularEnergyTimer,
   FloatingRewardItem,
+  FloatingScoreBreakdownPopup,
 } from '../battle/BattleVfxLayer';
-import { FormattedQuestion } from '../battle/FormattedQuestion';
+import {
+  buildCompletedCorrectSentence,
+  extractGrammarClues,
+  FormattedExplanation,
+  FormattedQuestion,
+  getSmartFontSizes,
+} from '../battle/FormattedQuestion';
 import {
   ListeningPlayerBar,
   ListeningTranscriptModal,
@@ -51,7 +65,15 @@ import {
   ReadingPassageFullscreenModal,
   ReadingPassagePanel,
 } from '../battle/ReadingPassagePanel';
+import { ScoreTugOfWarBar } from '../battle/ScoreTugOfWarBar';
+import { TopRightActionDock } from '../battle/TopRightActionDock';
+import { RollingNumber } from '../common/RollingNumber';
 import { UtilityControls } from '../common/UtilityControls';
+import {
+  calculateCorrectScore,
+  calculateWrongPenalty,
+  ScoreBreakdown,
+} from '../../utils/scoringEngine';
 
 interface BattleStageScreenProps {
   mode: 'solo' | 'party';
@@ -61,9 +83,10 @@ interface BattleStageScreenProps {
   partyMatch: PartyMatchState | null;
   onUpdatePartyMatch: (next: PartyMatchState) => void;
   onFinishPartyMatch: (finalMatch: PartyMatchState) => void;
-  onConsumeOrb: () => void;
+  onShowToast?: (type: 'ok' | 'warn', text: string) => void;
+  onConsumeOrb: (tier?: CaptureOrbTier) => void;
   onConsumeHeart: () => void;
-  onConsumeSupportItem: (item: Exclude<ShopItemId, 'orb'>) => boolean;
+  onConsumeSupportItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => boolean;
   onRecordCapture: (monster: Monster, goldEarned: number, expEarned: number, newCombo: number) => void;
   onRecordAnswerStat: (correct: boolean, combo: number) => void;
   onQuestionDrawn: () => void;
@@ -74,18 +97,56 @@ interface BattleStageScreenProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onToggleMute: () => void;
+  onToggleAutoRead: () => void;
   registerBattleController: (ctrl: {
     selectAnswer: (idx: 0 | 1 | 2 | 3) => void;
-    useItem: (item: Exclude<ShopItemId, 'orb'>) => void;
+    selectOrbTier: (tier: CaptureOrbTier) => void;
+    useItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => void;
     confirmContinue: () => void;
     readQuestion: () => void;
     togglePassageZoom: () => void;
     toggleTranscript: () => void;
+    teacherAdjustTeamScore: (teamIndex: 0 | 1, delta: number) => void;
     handleEscape: () => boolean;
   } | null) => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+const OPTION_3D_STYLES = [
+  {
+    letter: 'A',
+    shape: '◆',
+    bgClass: 'bg-gradient-to-b from-[#EF4444] to-[#DC2626] border-[#FCA5A5]/80 text-white',
+    badgeClass: 'bg-[#7F1D1D]/85 text-[#FEE2E2] border border-[#FCA5A5]/60',
+    ledge: '#991B1B',
+    glow: 'rgba(239, 68, 68, 0.58)',
+  },
+  {
+    letter: 'B',
+    shape: '▲',
+    bgClass: 'bg-gradient-to-b from-[#3B82F6] to-[#2563EB] border-[#93C5FD]/80 text-white',
+    badgeClass: 'bg-[#1E3A8A]/85 text-[#DBEAFE] border border-[#93C5FD]/60',
+    ledge: '#1E40AF',
+    glow: 'rgba(59, 130, 246, 0.58)',
+  },
+  {
+    letter: 'C',
+    shape: '●',
+    bgClass: 'bg-gradient-to-b from-[#F59E0B] to-[#D97706] border-[#FDE68A]/85 text-slate-950',
+    badgeClass: 'bg-[#78350F]/85 text-[#FEF3C7] border border-[#FDE68A]/70',
+    ledge: '#B45309',
+    glow: 'rgba(245, 158, 11, 0.58)',
+  },
+  {
+    letter: 'D',
+    shape: '★',
+    bgClass: 'bg-gradient-to-b from-[#10B981] to-[#059669] border-[#6EE7B7]/80 text-white',
+    badgeClass: 'bg-[#064E3B]/85 text-[#D1FAE5] border border-[#6EE7B7]/60',
+    ledge: '#065F46',
+    glow: 'rgba(16, 185, 129, 0.58)',
+  },
+] as const;
 
 export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   mode,
@@ -95,6 +156,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   partyMatch,
   onUpdatePartyMatch,
   onFinishPartyMatch,
+  onShowToast,
   onConsumeOrb,
   onConsumeHeart,
   onConsumeSupportItem,
@@ -108,6 +170,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   isFullscreen,
   onToggleFullscreen,
   onToggleMute,
+  onToggleAutoRead,
   registerBattleController,
 }) => {
   const configuredLimit = save.teaching.timeLimit; // 15 | 25 | 40 | 0 (unlimited)
@@ -126,13 +189,29 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [maxTime, setMaxTime] = useState<number>(configuredLimit || 25);
   const [frozenUntil, setFrozenUntil] = useState<number>(0);
   const [stasisActive, setStasisActive] = useState<boolean>(false);
+  const [activeOrbTier, setActiveOrbTier] = useState<CaptureOrbTier>('basic');
+  const [hintLensActive, setHintLensActive] = useState<boolean>(false);
+  const [comboShieldArmed, setComboShieldArmed] = useState<boolean>(false);
+  const [doubleScoreArmed, setDoubleScoreArmed] = useState<boolean>(false);
+  const [partyUsedOrbs, setPartyUsedOrbs] = useState<{ great: boolean; master: boolean }>({
+    great: false,
+    master: false,
+  });
+  const [explainOpenedFromCapture, setExplainOpenedFromCapture] = useState<boolean>(false);
   const [eliminatedIndices, setEliminatedIndices] = useState<number[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [soloCombo, setSoloCombo] = useState<number>(0);
-  const [lastReward, setLastReward] = useState<{ gold: number; score: number; isNew: boolean }>({
+  const [soloScore, setSoloScore] = useState<number>(0);
+  const [lastReward, setLastReward] = useState<{
+    gold: number;
+    score: number;
+    isNew: boolean;
+    breakdown?: ScoreBreakdown | null;
+  }>({
     gold: 0,
     score: 0,
     isNew: false,
+    breakdown: null,
   });
   const [itemCutInText, setItemCutInText] = useState<string | null>(null);
   const [showSlashFx, setShowSlashFx] = useState<boolean>(false);
@@ -147,7 +226,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [bossLandingThud, setBossLandingThud] = useState<boolean>(false);
   const [hoveredOptionIdx, setHoveredOptionIdx] = useState<number | null>(null);
   const [comboPopKey, setComboPopKey] = useState<number>(0);
+  const [hitStopKey, setHitStopKey] = useState<number>(0);
+  const [comboShake, setComboShake] = useState<boolean>(false);
   const [floatingRewards, setFloatingRewards] = useState<FloatingRewardItem[]>([]);
+  const [scoreBreakdownPopup, setScoreBreakdownPopup] =
+    useState<FloatingScoreBreakdownPopup | null>(null);
+  const scoreBreakdownTimerRef = useRef<number | null>(null);
 
   // Reading & Listening States
   const [groupMeta, setGroupMeta] = useState<{
@@ -164,12 +248,56 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     listeningAudioService.getState()
   );
 
+  // Party Mode Team Mascot Turn-Switch Banner & Pop Sequence
+  const [turnSwitchSeq, setTurnSwitchSeq] = useState<number>(0);
+  const [turnBanner, setTurnBanner] = useState<{
+    id: number;
+    teamName: string;
+    mascotId: 'dragon' | 'phoenix' | 'tiger' | 'fox';
+    mascotName: string;
+    primaryColor: string;
+    glowRgba: string;
+    round: number;
+  } | null>(null);
+  const lastTurnKeyRef = useRef<string>('');
+
   const timersRef = useRef<number[]>([]);
   const lastUrgentSecRef = useRef<number>(-1);
+  const autoPlayedTrackKeyRef = useRef<string>('');
+  const lastAutoReadKeyRef = useRef<string>('');
   const partyMatchRef = useRef<PartyMatchState | null>(partyMatch);
   useEffect(() => {
     partyMatchRef.current = partyMatch;
   }, [partyMatch]);
+
+  // Trigger 0.85s Anime Turn-Switch Banner & Mascot Pop whenever active team / round changes in Party Mode
+  useEffect(() => {
+    if (mode !== 'party' || !partyMatch) return;
+    const turnKey = `${partyMatch.currentRound}_${partyMatch.activeTeamIndex}`;
+    if (turnKey === lastTurnKeyRef.current) return;
+    const isInitialMount = lastTurnKeyRef.current === '';
+    lastTurnKeyRef.current = turnKey;
+
+    setTurnSwitchSeq((s) => s + 1);
+    if (isInitialMount) return;
+
+    const activeTeam = partyMatch.teams[partyMatch.activeTeamIndex];
+    const mascot = getTeamMascot(activeTeam.mascotId);
+    const bannerId = Date.now();
+    setTurnBanner({
+      id: bannerId,
+      teamName: activeTeam.name,
+      mascotId: mascot.id,
+      mascotName: mascot.name,
+      primaryColor: mascot.primaryColor,
+      glowRgba: mascot.glowRgba,
+      round: partyMatch.currentRound,
+    });
+    const tId = window.setTimeout(() => {
+      setTurnBanner((prev) => (prev?.id === bannerId ? null : prev));
+    }, 860);
+    return () => window.clearTimeout(tId);
+  }, [mode, partyMatch]);
 
   // Subscribe to ListeningAudioService playback state
   useEffect(() => {
@@ -204,6 +332,72 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     [schedule]
   );
 
+  const triggerHitStopJuice = useCallback(() => {
+    setHitStopKey((k) => k + 1);
+    setComboShake(true);
+    schedule(() => setComboShake(false), 300);
+  }, [schedule]);
+
+  const showScoreBreakdown = useCallback(
+    (breakdown: ScoreBreakdown, accentColor?: string) => {
+      if (scoreBreakdownTimerRef.current) {
+        window.clearTimeout(scoreBreakdownTimerRef.current);
+      }
+      const id = Date.now();
+      const targetSide: FloatingScoreBreakdownPopup['targetSide'] =
+        mode === 'party' && partyMatchRef.current
+          ? partyMatchRef.current.activeTeamIndex === 0
+            ? 'team1'
+            : 'team2'
+          : 'left';
+      setScoreBreakdownPopup({
+        id,
+        breakdown,
+        accentColor,
+        targetSide,
+      });
+      scoreBreakdownTimerRef.current = window.setTimeout(() => {
+        setScoreBreakdownPopup((prev) => (prev?.id === id ? null : prev));
+        scoreBreakdownTimerRef.current = null;
+      }, 1850);
+    },
+    [mode]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scoreBreakdownTimerRef.current) {
+        window.clearTimeout(scoreBreakdownTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Teacher Live +50 / -50 Score Adjustment (hover buttons on Team Cards or F1 / F2 hotkeys)
+  const handleTeacherAdjustTeamScore = useCallback(
+    (teamIndex: 0 | 1, delta: number) => {
+      if (mode !== 'party' || !partyMatchRef.current) return;
+      const cur = partyMatchRef.current;
+      const teams: PartyMatchState['teams'] = [
+        { ...cur.teams[0] },
+        { ...cur.teams[1] },
+      ];
+      const target = teams[teamIndex];
+      target.score = Math.max(0, target.score + delta);
+      const nextMatch: PartyMatchState = { ...cur, teams };
+      partyMatchRef.current = nextMatch;
+      onUpdatePartyMatch(nextMatch);
+
+      if (delta > 0) {
+        audioEngine.playSfx('buy');
+        onShowToast?.('ok', `★ Giáo viên thưởng +${delta} điểm cho ${target.name}!`);
+      } else {
+        audioEngine.playSfx('click');
+        onShowToast?.('warn', `Giáo viên điều chỉnh ${delta} điểm cho ${target.name}.`);
+      }
+    },
+    [mode, onShowToast, onUpdatePartyMatch]
+  );
+
   const activeRegionInfo = REGION_MAP[monster.regionId] ?? REGION_MAP.forest;
   const elMeta = ELEMENT_META[monster.element];
   const rarityMeta = RARITY_META[monster.rarity];
@@ -213,13 +407,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const hasListening = Boolean(question?.audioUrl?.trim() || question?.transcript?.trim());
   const hasTranscript = Boolean(question?.transcript?.trim());
   const isListeningPlaying = hasListening && listeningState.status === 'playing';
+  const isListeningBusy =
+    hasListening &&
+    (listeningState.status === 'playing' || listeningState.status === 'loading');
+  const isTtsReadingQuestion = phase === 'QUESTION' && isSpeaking;
 
-  const isTimerFrozen = Date.now() < frozenUntil || isListeningPlaying || readingPrepPaused;
-  const timerFreezeLabel = isListeningPlaying
+  const isTimerFrozen =
+    Date.now() < frozenUntil || isListeningBusy || isTtsReadingQuestion || readingPrepPaused;
+  const timerFreezeLabel = isListeningBusy
     ? 'ĐANG NGHE'
-    : readingPrepPaused
-      ? 'ĐỌC BÀI'
-      : 'ĐÓNG BĂNG';
+    : isTtsReadingQuestion
+      ? 'ĐANG ĐỌC'
+      : readingPrepPaused
+        ? 'ĐỌC BÀI'
+        : 'ĐÓNG BĂNG';
   const isUrgent =
     !isUnlimitedTime &&
     !isTimerFrozen &&
@@ -245,8 +446,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     listeningAudioService.updateAudioPrefs(save.teaching, save.audio.muted);
   }, [save.audio.muted, save.teaching]);
 
-  // Pronounce current English question via Web Speech API OR toggle Listening player if Listening question
+  // Pronounce completed correct sentence via British English TTS (used on Explanation Board)
+  const handleReadCorrectSentence = useCallback(() => {
+    setIsReadingPassageAloud(false);
+    const correctOption = options[question.correctIndex] ?? '';
+    const fullSentence = buildCompletedCorrectSentence(question.question, correctOption);
+    ttsService.speak(fullSentence, save.teaching, save.audio.muted, setIsSpeaking);
+  }, [options, question.correctIndex, question.question, save.audio.muted, save.teaching]);
+
+  // Pronounce current English question via Web Speech API OR toggle Listening player (or read full correct sentence in EXPLAIN)
   const handleReadQuestion = useCallback(() => {
+    if (phase === 'EXPLAIN') {
+      handleReadCorrectSentence();
+      return;
+    }
     if (hasListening) {
       ttsService.stop();
       setIsReadingPassageAloud(false);
@@ -255,7 +468,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     }
     setIsReadingPassageAloud(false);
     ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
-  }, [hasListening, question.question, save.audio.muted, save.teaching]);
+  }, [handleReadCorrectSentence, hasListening, phase, question.question, save.audio.muted, save.teaching]);
 
   // Read aloud full Reading passage via TTS
   const handleToggleReadPassage = useCallback(() => {
@@ -272,18 +485,112 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     });
   }, [isReadingPassageAloud, question.passage, save.audio.muted, save.teaching]);
 
-  // Auto-read question when entering QUESTION phase if enabled (skip when Listening track is present)
+  // Stop active TTS cleanly if the user mutes audio mid-question so timer never stays paused
   useEffect(() => {
-    if (phase === 'QUESTION' && save.teaching.ttsAutoRead && !hasListening) {
-      ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
+    if (save.audio.muted) {
+      ttsService.stop();
+      setIsSpeaking(false);
+      setIsReadingPassageAloud(false);
     }
-    return () => {
-      if (phase !== 'QUESTION') {
-        ttsService.stop();
+  }, [save.audio.muted]);
+
+  // Auto-read question (TTS) or auto-play new Listening track when entering QUESTION phase
+  useEffect(() => {
+    if (phase !== 'QUESTION') {
+      ttsService.stop();
+      setIsReadingPassageAloud(false);
+      return;
+    }
+
+    if (!hasListening) {
+      autoPlayedTrackKeyRef.current = '';
+    }
+
+    const autoReadKey = `${questionAnimKey}::${question.id}`;
+    if (
+      save.teaching.ttsAutoRead &&
+      !save.audio.muted &&
+      lastAutoReadKeyRef.current !== autoReadKey
+    ) {
+      lastAutoReadKeyRef.current = autoReadKey;
+      if (hasListening) {
+        const trackKey = `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
+        listeningAudioService.prepareTrack(
+          question.audioUrl,
+          question.transcript,
+          save.teaching,
+          save.audio.muted
+        );
+        if (autoPlayedTrackKeyRef.current !== trackKey) {
+          autoPlayedTrackKeyRef.current = trackKey;
+          void listeningAudioService.play();
+        }
+      } else {
         setIsReadingPassageAloud(false);
+        ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
       }
-    };
-  }, [hasListening, phase, question.id, question.question, save.audio.muted, save.teaching]);
+    }
+  }, [
+    hasListening,
+    phase,
+    question.audioUrl,
+    question.id,
+    question.question,
+    question.transcript,
+    questionAnimKey,
+    save.audio.muted,
+    save.teaching,
+  ]);
+
+  // Quick 1-click Auto-Read toggle right on the Battle Stage header
+  const handleQuickToggleAutoRead = useCallback(() => {
+    const nextEnabled = !save.teaching.ttsAutoRead;
+    audioEngine.playSfx('click');
+    onToggleAutoRead();
+
+    if (!nextEnabled) {
+      ttsService.stop();
+      setIsSpeaking(false);
+      setIsReadingPassageAloud(false);
+      if (
+        hasListening &&
+        (listeningState.status === 'playing' || listeningState.status === 'loading')
+      ) {
+        listeningAudioService.pause();
+      }
+      return;
+    }
+
+    if (phase === 'QUESTION' && !save.audio.muted) {
+      lastAutoReadKeyRef.current = `${questionAnimKey}::${question.id}`;
+      if (hasListening) {
+        const trackKey = `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
+        autoPlayedTrackKeyRef.current = trackKey;
+        listeningAudioService.prepareTrack(
+          question.audioUrl,
+          question.transcript,
+          save.teaching,
+          save.audio.muted
+        );
+        void listeningAudioService.play();
+      } else {
+        setIsReadingPassageAloud(false);
+        ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
+      }
+    }
+  }, [
+    hasListening,
+    listeningState.status,
+    onToggleAutoRead,
+    phase,
+    question.audioUrl,
+    question.id,
+    question.question,
+    question.transcript,
+    questionAnimKey,
+    save.audio.muted,
+    save.teaching,
+  ]);
 
   // Stop speech & listening audio + restore BGM when leaving Battle screen
   useEffect(() => {
@@ -302,7 +609,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     setPassageZoomOpen(false);
     setTranscriptOpen(false);
 
-    if (!forceRestart && mode === 'solo' && (save.inventory.orbs <= 0 || save.hearts <= 0)) {
+    const totalOrbsLeft =
+      save.inventory.orbs + save.inventory.great_orb + save.inventory.master_orb;
+    if (!forceRestart && mode === 'solo' && (totalOrbsLeft <= 0 || save.hearts <= 0)) {
       listeningAudioService.stop();
       setPhase('OUT_OF_RESOURCES');
       return;
@@ -338,8 +647,22 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     setHoveredOptionIdx(null);
     setFloatingRewards([]);
     setBossLandingThud(false);
+    setHintLensActive(false);
+    setExplainOpenedFromCapture(false);
+    // Reset Pokeball tier cleanly to basic (or first available orb in solo mode)
+    const defaultTier: CaptureOrbTier =
+      mode === 'solo' && save.inventory.orbs <= 0
+        ? save.inventory.great_orb > 0
+          ? 'great'
+          : save.inventory.master_orb > 0
+            ? 'master'
+            : 'basic'
+        : 'basic';
+    setActiveOrbTier(defaultTier);
     onQuestionDrawn();
-    setShieldsLeft(rolled.shieldLayers);
+    // In Sudden Death mode, every encounter is a decisive 1-hit capture!
+    const isSuddenDeath = mode === 'party' && Boolean(partyMatchRef.current?.suddenDeath);
+    setShieldsLeft(isSuddenDeath ? 0 : rolled.shieldLayers);
     setTimeLeft(limit);
     setMaxTime(limit);
     setFrozenUntil(0);
@@ -382,6 +705,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     onQuestionDrawn,
     regionId,
     save.hearts,
+    save.inventory.great_orb,
+    save.inventory.master_orb,
     save.inventory.orbs,
     save.teaching.questionOrder,
     schedule,
@@ -398,9 +723,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const handleRestartFromFirstQuestion = useCallback(() => {
     audioEngine.playSfx('click');
     listeningAudioService.stop();
+    autoPlayedTrackKeyRef.current = '';
+    lastAutoReadKeyRef.current = '';
     questionDeck.resetHistory(activeTestKey);
     onRestartTestFromStart();
     setSoloCombo(0);
+    setSoloScore(0);
     setItemCutInText(null);
     startEncounter(true);
   }, [activeTestKey, onRestartTestFromStart, startEncounter]);
@@ -437,6 +765,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setReadingPrepPaused(shouldPauseForReading);
       setQuestionAnimKey((k) => k + 1);
       setHoveredOptionIdx(null);
+      setHintLensActive(false);
+      setExplainOpenedFromCapture(false);
       onQuestionDrawn();
       setTimeLeft(limit);
       setMaxTime(limit);
@@ -464,15 +794,21 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ttsService.stop();
     if (mode === 'party' && partyMatchRef.current) {
       const current = partyMatchRef.current;
-      if (current.currentRound >= current.config.totalRounds) {
+      // Sudden Death Victory immediately ends match!
+      if (current.suddenDeath && current.suddenDeathWinnerId) {
+        onFinishPartyMatch(current);
+        return;
+      }
+      if (!current.suddenDeath && current.currentRound >= current.config.totalRounds) {
         onFinishPartyMatch(current);
         return;
       }
       const nextMatch: PartyMatchState = {
         ...current,
-        currentRound: current.currentRound + 1,
+        currentRound: current.suddenDeath ? current.currentRound : current.currentRound + 1,
         activeTeamIndex: current.activeTeamIndex === 0 ? 1 : 0,
       };
+      partyMatchRef.current = nextMatch;
       onUpdatePartyMatch(nextMatch);
       startEncounter();
       return;
@@ -507,19 +843,46 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setPhase('ANSWER_WRONG');
       audioEngine.playSfx('fail');
 
+      const penaltyBreakdown = calculateWrongPenalty(save.teaching.wrongAnswerPenalty);
+      const penaltyAmount = penaltyBreakdown ? Math.abs(penaltyBreakdown.totalPoints) : 0;
+      const protectedCombo = comboShieldArmed;
+      if (protectedCombo) {
+        setComboShieldArmed(false);
+        onShowToast?.('ok', '🛡️ Khiên Bảo Vệ Combo đã giữ nguyên chuỗi Combo của bạn!');
+      }
+
       if (mode === 'solo') {
-        setSoloCombo(0);
-        onConsumeOrb();
+        if (!protectedCombo) {
+          setSoloCombo(0);
+        }
+        if (penaltyAmount > 0) {
+          setSoloScore((prev) => Math.max(0, prev - penaltyAmount));
+        }
+        onConsumeOrb(activeOrbTier);
         onConsumeHeart();
-        onRecordAnswerStat(false, 0);
+        onRecordAnswerStat(false, protectedCombo ? soloCombo : 0);
       } else if (partyMatchRef.current) {
         const cur = partyMatchRef.current;
         const teams: PartyMatchState['teams'] = [
           { ...cur.teams[0] },
           { ...cur.teams[1] },
         ];
-        teams[cur.activeTeamIndex].combo = 0;
-        onUpdatePartyMatch({ ...cur, teams });
+        const activeTeam = teams[cur.activeTeamIndex];
+        if (!protectedCombo) {
+          activeTeam.combo = 0;
+          activeTeam.streak = 0;
+        }
+        activeTeam.totalTurns = (activeTeam.totalTurns ?? 0) + 1;
+        if (penaltyAmount > 0) {
+          activeTeam.score = Math.max(0, activeTeam.score - penaltyAmount);
+        }
+        const nextMatch: PartyMatchState = { ...cur, teams };
+        partyMatchRef.current = nextMatch;
+        onUpdatePartyMatch(nextMatch);
+      }
+
+      if (penaltyBreakdown) {
+        showScoreBreakdown(penaltyBreakdown, '#fb7185');
       }
 
       const savedByStasis = stasisActive;
@@ -538,69 +901,100 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         }, 900);
         schedule(() => {
           setExplainCountdown(3);
+          setExplainOpenedFromCapture(false);
           setPhase('EXPLAIN');
         }, 1680);
       } else {
         schedule(() => {
           setExplainCountdown(3);
+          setExplainOpenedFromCapture(false);
           setPhase('EXPLAIN');
         }, 950);
       }
     },
     [
+      activeOrbTier,
       clearScheduledTimers,
+      comboShieldArmed,
       mode,
       onConsumeHeart,
       onConsumeOrb,
       onRecordAnswerStat,
+      onShowToast,
       onUpdatePartyMatch,
+      save.teaching.wrongAnswerPenalty,
       schedule,
+      showScoreBreakdown,
+      soloCombo,
       stasisActive,
     ]
   );
 
-  // Countdown Timer Loop during QUESTION phase (freezes automatically during Listening playback, Reading prep pause, or Time Crystal)
+  // Countdown Timer Loop during QUESTION phase (pauses during TTS question reading, Listening playback/loading, Reading prep pause, or Time Crystal)
   useEffect(() => {
     if (phase !== 'QUESTION' || isUnlimitedTime) return;
     lastUrgentSecRef.current = -1;
 
     const interval = window.setInterval(() => {
-      if (Date.now() < frozenUntil || isListeningPlaying || readingPrepPaused) return;
-      setTimeLeft((prev) => {
-        const next = Math.max(0, +(prev - 0.1).toFixed(1));
-        const sec = Math.ceil(next);
-        if (sec <= 5 && sec > 0 && sec !== lastUrgentSecRef.current) {
-          lastUrgentSecRef.current = sec;
-          audioEngine.playSfx('tick');
-        }
-        if (next <= 0) {
-          window.clearInterval(interval);
-          triggerFailSequence(true);
-        }
-        return next;
-      });
+      if (
+        Date.now() < frozenUntil ||
+        isListeningBusy ||
+        isTtsReadingQuestion ||
+        readingPrepPaused
+      ) {
+        return;
+      }
+      setTimeLeft((prev) => (prev <= 0 ? 0 : Math.max(0, +(prev - 0.1).toFixed(1))));
     }, 100);
 
     return () => window.clearInterval(interval);
-  }, [frozenUntil, isListeningPlaying, isUnlimitedTime, phase, readingPrepPaused, triggerFailSequence]);
+  }, [
+    frozenUntil,
+    isListeningBusy,
+    isTtsReadingQuestion,
+    isUnlimitedTime,
+    phase,
+    readingPrepPaused,
+  ]);
 
-  // Explanation Card Auto-Advance ONLY when Teacher Pause Mode is OFF
+  // Urgent tick SFX & Timeout side-effect handled cleanly outside setState updater
+  useEffect(() => {
+    if (phase !== 'QUESTION' || isUnlimitedTime) return;
+    if (timeLeft <= 0) {
+      triggerFailSequence(true);
+      return;
+    }
+    const sec = Math.ceil(timeLeft);
+    if (sec <= 5 && sec > 0 && sec !== lastUrgentSecRef.current) {
+      lastUrgentSecRef.current = sec;
+      audioEngine.playSfx('tick');
+    }
+  }, [isUnlimitedTime, phase, timeLeft, triggerFailSequence]);
+
+  // Explanation Card Auto-Advance ONLY when Teacher Pause Mode is OFF and not opened manually from Capture Success
   useEffect(() => {
     if (phase !== 'EXPLAIN') return;
-    if (save.teaching.teacherPauseMode) return; // Giáo viên bấm Space/Enter thủ công
+    if (save.teaching.teacherPauseMode || explainOpenedFromCapture) return; // Giáo viên bấm Space/Enter thủ công
 
     const id = window.setInterval(() => {
-      setExplainCountdown((c) => {
-        if (c <= 1) {
-          window.clearInterval(id);
-          advanceAfterEncounter();
-          return 0;
-        }
-        return c - 1;
-      });
+      setExplainCountdown((c) => Math.max(0, c - 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [advanceAfterEncounter, phase, save.teaching.teacherPauseMode]);
+  }, [explainOpenedFromCapture, phase, save.teaching.teacherPauseMode]);
+
+  // Advance after EXPLAIN countdown hits 0 cleanly outside setState updater
+  useEffect(() => {
+    if (phase !== 'EXPLAIN' || save.teaching.teacherPauseMode || explainOpenedFromCapture) return;
+    if (explainCountdown <= 0) {
+      advanceAfterEncounter();
+    }
+  }, [
+    advanceAfterEncounter,
+    explainCountdown,
+    explainOpenedFromCapture,
+    phase,
+    save.teaching.teacherPauseMode,
+  ]);
 
   // Handle Answer Selection
   const handleSelectAnswer = useCallback(
@@ -625,19 +1019,68 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       // CORRECT ANSWER!
       audioEngine.playSfx('correct');
 
-      // Check Boss Energy Shields first
-      if (shieldsLeft > 0) {
-        const remaining = shieldsLeft - 1;
-        setShieldsLeft(remaining);
+      const applyScoreModifiers = (
+        baseBreakdown: ScoreBreakdown,
+        orbBonus: number,
+        orbBonusLabel: string | null,
+        doubled: boolean
+      ): ScoreBreakdown => {
+        const chips = [...baseBreakdown.chips];
+        let total = baseBreakdown.totalPoints;
+        if (orbBonus > 0 && orbBonusLabel) {
+          total += orbBonus;
+          chips.push({ label: orbBonusLabel, points: orbBonus, tone: 'combo' });
+        }
+        if (doubled) {
+          chips.push({ label: '×2 Bùa Nhân Đôi', points: total, tone: 'combo' });
+          total *= 2;
+        }
+        return { ...baseBreakdown, totalPoints: total, chips };
+      };
+
+      const isDoubleScoreActive = doubleScoreArmed;
+      if (isDoubleScoreActive) {
+        setDoubleScoreArmed(false);
+      }
+
+      // Check Boss Energy Shields:
+      // - Master Orb shatters ALL shields immediately and jumps straight to Capture!
+      // - Great Orb breaks 2 shields at once!
+      // - Basic Orb breaks 1 shield!
+      const shieldDamage =
+        activeOrbTier === 'master' ? shieldsLeft : activeOrbTier === 'great' ? 2 : 1;
+      const shieldsAfterHit = Math.max(0, shieldsLeft - shieldDamage);
+
+      if (shieldsLeft > 0 && shieldsAfterHit > 0) {
+        setShieldsLeft(shieldsAfterHit);
         setPhase('SHIELD_BREAK');
         audioEngine.playSfx('shield_break');
         setComboPopKey((k) => k + 1);
+        triggerHitStopJuice();
 
         let comboNow = 1;
+        let activeAccent = '#fde047';
+        let breakdown: ScoreBreakdown;
+
         if (mode === 'solo') {
           const nextCombo = soloCombo + 1;
           comboNow = nextCombo;
+          const raw = calculateCorrectScore({
+            rarity: monster.rarity,
+            isShieldBreak: true,
+            timeLeft,
+            maxTime,
+            isUnlimitedTime,
+            nextStreak: nextCombo,
+          });
+          breakdown = applyScoreModifiers(
+            raw,
+            activeOrbTier === 'great' ? 50 : 0,
+            activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
+            isDoubleScoreActive
+          );
           setSoloCombo(nextCombo);
+          setSoloScore((prev) => prev + breakdown.totalPoints);
           onRecordAnswerStat(true, nextCombo);
         } else if (partyMatchRef.current) {
           const cur = partyMatchRef.current;
@@ -646,15 +1089,52 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             { ...cur.teams[1] },
           ];
           const t = teams[cur.activeTeamIndex];
-          t.combo += 1;
-          comboNow = t.combo;
+          const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
+          comboNow = nextStreak;
+          const raw = calculateCorrectScore({
+            rarity: monster.rarity,
+            isShieldBreak: true,
+            timeLeft,
+            maxTime,
+            isUnlimitedTime,
+            nextStreak,
+          });
+          breakdown = applyScoreModifiers(
+            raw,
+            activeOrbTier === 'great' ? 50 : 0,
+            activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
+            isDoubleScoreActive
+          );
+          t.combo = nextStreak;
+          t.streak = nextStreak;
+          t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
           t.correctCount += 1;
-          t.score += 75;
-          onUpdatePartyMatch({ ...cur, teams });
+          t.totalTurns = (t.totalTurns ?? 0) + 1;
+          t.score += breakdown.totalPoints;
+          activeAccent = getTeamMascot(t.mascotId).primaryColor;
+          const nextMatch: PartyMatchState = { ...cur, teams };
+          partyMatchRef.current = nextMatch;
+          onUpdatePartyMatch(nextMatch);
+        } else {
+          breakdown = calculateCorrectScore({
+            rarity: monster.rarity,
+            isShieldBreak: true,
+            timeLeft,
+            maxTime,
+            isUnlimitedTime,
+            nextStreak: 1,
+          });
         }
 
+        showScoreBreakdown(breakdown, activeAccent);
+
         const shieldFloaters: Array<Omit<FloatingRewardItem, 'id'>> = [
-          { text: 'PHÁ KHIÊN!', tone: 'shield', offsetX: 0, delayMs: 0 },
+          {
+            text: activeOrbTier === 'great' ? 'PHÁ 2 KHIÊN!' : 'PHÁ KHIÊN!',
+            tone: 'shield',
+            offsetX: 0,
+            delayMs: 0,
+          },
         ];
         if (comboNow >= 2) {
           shieldFloaters.push({
@@ -672,41 +1152,127 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         return;
       }
 
+      if (shieldsLeft > 0) {
+        setShieldsLeft(0);
+        audioEngine.playSfx('shield_break');
+      }
+
       // FINAL CORRECT -> LAUNCH 6-BEAT CAPTURE SEQUENCE!
       const isNewCatch = !save.captured[monster.id];
       let earnedGold = 0;
-      let earnedScore = monster.scoreReward;
       let nextComboValue = 1;
+      let activeAccent = '#fde047';
+      let captureBreakdown: ScoreBreakdown;
+      const orbCaptureBonus =
+        activeOrbTier === 'master' ? 100 : activeOrbTier === 'great' ? 50 : 0;
+      const orbCaptureLabel =
+        activeOrbTier === 'master'
+          ? '+100 Cầu Huyền Thoại'
+          : activeOrbTier === 'great'
+            ? '+50 Cầu Siêu Cấp'
+            : null;
 
       if (mode === 'solo') {
         const nextCombo = soloCombo + 1;
         nextComboValue = nextCombo;
+        const raw = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: false,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: nextCombo,
+        });
+        captureBreakdown = applyScoreModifiers(
+          raw,
+          orbCaptureBonus,
+          orbCaptureLabel,
+          isDoubleScoreActive
+        );
         setSoloCombo(nextCombo);
+        setSoloScore((prev) => prev + captureBreakdown.totalPoints);
         const comboMult = 1 + Math.min(1.5, (nextCombo - 1) * 0.2);
         const rarityMult = monster.rarity === 'rare' ? 2 : 1;
         earnedGold = Math.round(monster.goldReward * rarityMult * comboMult);
-        onConsumeOrb();
-        onRecordCapture(monster, earnedGold, monster.scoreReward, nextCombo);
+        onConsumeOrb(activeOrbTier);
+        onRecordCapture(monster, earnedGold, captureBreakdown.totalPoints, nextCombo);
         onRecordAnswerStat(true, nextCombo);
       } else if (partyMatchRef.current) {
+        if (activeOrbTier === 'great' || activeOrbTier === 'master') {
+          setPartyUsedOrbs((prev) => ({
+            ...prev,
+            [activeOrbTier]: true,
+          }));
+        }
         const cur = partyMatchRef.current;
         const teams: PartyMatchState['teams'] = [
           { ...cur.teams[0] },
           { ...cur.teams[1] },
         ];
         const t = teams[cur.activeTeamIndex];
-        t.combo += 1;
-        nextComboValue = t.combo;
+        const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
+        nextComboValue = nextStreak;
+        const raw = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: false,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak,
+        });
+        captureBreakdown = applyScoreModifiers(
+          raw,
+          orbCaptureBonus,
+          orbCaptureLabel,
+          isDoubleScoreActive
+        );
+        t.combo = nextStreak;
+        t.streak = nextStreak;
+        t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
         t.correctCount += 1;
+        t.totalTurns = (t.totalTurns ?? 0) + 1;
         t.capturedCount += 1;
-        const comboBonus = Math.min(150, (t.combo - 1) * 30);
-        earnedScore = monster.scoreReward + comboBonus;
-        t.score += earnedScore;
-        onUpdatePartyMatch({ ...cur, teams });
+        t.capturedMonsters = [...(t.capturedMonsters ?? []), monster.id];
+        t.score += captureBreakdown.totalPoints;
+        activeAccent = getTeamMascot(t.mascotId).primaryColor;
+
+        const nextMatch: PartyMatchState = {
+          ...cur,
+          teams,
+          ...(cur.suddenDeath
+            ? {
+                suddenDeathWinnerId: t.id,
+                tieBreakReason: `Chiến thắng Câu Hỏi Phụ Quyết Định (Sudden Death)!`,
+              }
+            : {}),
+        };
+        partyMatchRef.current = nextMatch;
+        onUpdatePartyMatch(nextMatch);
+      } else {
+        captureBreakdown = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: false,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: 1,
+        });
       }
 
+      const earnedScore = captureBreakdown.totalPoints;
       setComboPopKey((k) => k + 1);
-      setLastReward({ gold: earnedGold, score: earnedScore, isNew: isNewCatch });
+      if (nextComboValue >= 3 || shieldsLeft > 0) {
+        triggerHitStopJuice();
+      }
+      setLastReward({
+        gold: earnedGold,
+        score: earnedScore,
+        isNew: isNewCatch,
+        breakdown: captureBreakdown,
+      });
+
+      // Immediately launch 1.6s Curved Score Breakdown flying from monster toward Active Team HUD!
+      showScoreBreakdown(captureBreakdown, activeAccent);
 
       // Beat 1: Answer Emerald Glow + Orb 140ms Anticipation Pullback
       setPhase('ANSWER_RIGHT');
@@ -746,7 +1312,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           mode === 'solo'
             ? [
                 { text: `+${earnedGold}G`, tone: 'gold', offsetX: -72, delayMs: 0 },
-                { text: `+${monster.scoreReward} EXP`, tone: 'score', offsetX: 78, delayMs: 90 },
+                { text: `+${earnedScore} ĐIỂM`, tone: 'score', offsetX: 84, delayMs: 90 },
               ]
             : [{ text: `+${earnedScore} ĐIỂM`, tone: 'gold', offsetX: 0, delayMs: 0 }];
 
@@ -762,9 +1328,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       }, 3720);
     },
     [
+      activeOrbTier,
       clearScheduledTimers,
+      doubleScoreArmed,
       eliminatedIndices,
+      isUnlimitedTime,
       loadNextQuestionForSameMonster,
+      maxTime,
       mode,
       monster,
       onConsumeOrb,
@@ -777,17 +1347,71 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       save.captured,
       schedule,
       shieldsLeft,
+      showScoreBreakdown,
       soloCombo,
+      timeLeft,
       triggerFailSequence,
+      triggerHitStopJuice,
     ]
   );
 
-  // Support Items [Q] 50/50, [W] Time Crystal +10s & Freeze 3s, [E] Stasis Net
+  // Select Active Pokeball Tier [Q] Basic, [W] Great, [E] Master
+  const handleSelectOrbTier = useCallback(
+    (tier: CaptureOrbTier) => {
+      if (phase !== 'QUESTION') return;
+      if (tier === 'basic') {
+        if (mode === 'solo' && save.inventory.orbs <= 0) {
+          audioEngine.playSfx('fail');
+          return;
+        }
+        audioEngine.playSfx('click');
+        setActiveOrbTier('basic');
+        return;
+      }
+      if (tier === 'great') {
+        if (mode === 'solo' ? save.inventory.great_orb <= 0 : partyUsedOrbs.great) {
+          audioEngine.playSfx('fail');
+          return;
+        }
+        audioEngine.playSfx('item_use');
+        setActiveOrbTier('great');
+        setItemCutInText('CẦU SIÊU CẤP — +50 ĐIỂM & PHÁ 2 LỚP KHIÊN BOSS!');
+        schedule(() => setItemCutInText(null), 650);
+        return;
+      }
+      if (tier === 'master') {
+        if (mode === 'solo' ? save.inventory.master_orb <= 0 : partyUsedOrbs.master) {
+          audioEngine.playSfx('fail');
+          return;
+        }
+        audioEngine.playSfx('item_use');
+        setActiveOrbTier('master');
+        setItemCutInText('CẦU HUYỀN THOẠI — PHÁ TAN MỌI KHIÊN & BẮT 100%!');
+        schedule(() => setItemCutInText(null), 700);
+      }
+    },
+    [
+      mode,
+      partyUsedOrbs.great,
+      partyUsedOrbs.master,
+      phase,
+      save.inventory.great_orb,
+      save.inventory.master_orb,
+      save.inventory.orbs,
+      schedule,
+    ]
+  );
+
+  // Tactical Support Items [Z] 50/50, [X] Time Freeze +20s, [G] Hint Lens, [V] Combo Shield, [N] ×2 Score
   const handleUseItem = useCallback(
-    (item: Exclude<ShopItemId, 'orb'>) => {
+    (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => {
       if (phase !== 'QUESTION') return;
 
       if (item === 'fifty_fifty' && eliminatedIndices.length > 0) return;
+      if (item === 'time_crystal' && isUnlimitedTime) return;
+      if (item === 'hint_lens' && hintLensActive) return;
+      if (item === 'combo_shield' && comboShieldArmed) return;
+      if (item === 'double_score' && doubleScoreArmed) return;
       if (item === 'stasis_net' && stasisActive) return;
 
       if (mode === 'solo') {
@@ -800,14 +1424,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
       audioEngine.playSfx('item_use');
 
-      const labelMap: Record<Exclude<ShopItemId, 'orb'>, string> = {
-        fifty_fifty: 'CẦU 50/50 — CHÉM LOẠI 2 ĐÁP ÁN SAI!',
-        time_crystal: 'TINH THỂ THỜI GIAN — +10 GIÂY & ĐÓNG BĂNG!',
+      const labelMap: Record<Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>, string> = {
+        fifty_fifty: 'TRỢ GIÚP 50/50 — CHÉM LOẠI 2 ĐÁP ÁN SAI!',
+        time_crystal: 'ĐỒNG HỒ NGƯNG ĐỌNG — +20 GIÂY & ĐÓNG BĂNG 5 GIÂY!',
+        hint_lens: 'LĂNG KÍNH GỢI Ý — SOI SÁNG TỪ KHÓA NGỮ PHÁP!',
+        combo_shield: 'KHIÊN BẢO VỆ COMBO — KÍCH HOẠT!',
+        double_score: 'BÙA NHÂN ĐÔI ĐIỂM (×2) — SẴN SÀNG BÙNG NỔ!',
         stasis_net: 'LƯỚI GIỮ CHÂN — KHÓA NĂNG LƯỢNG TINH LINH!',
       };
 
       setItemCutInText(labelMap[item]);
-      schedule(() => setItemCutInText(null), 550);
+      schedule(() => setItemCutInText(null), 620);
 
       if (item === 'fifty_fifty') {
         const wrongIndices = [0, 1, 2, 3].filter((i) => i !== question.correctIndex);
@@ -816,15 +1443,25 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         schedule(() => setShowSlashFx(false), 450);
         setEliminatedIndices(shuffled);
       } else if (item === 'time_crystal') {
-        setTimeLeft((t) => t + 10);
-        setMaxTime((m) => Math.max(m, timeLeft + 10));
-        setFrozenUntil(Date.now() + 3000);
+        setTimeLeft((t) => t + 20);
+        setMaxTime((m) => Math.max(m, timeLeft + 20));
+        setFrozenUntil(Date.now() + 5000);
+      } else if (item === 'hint_lens') {
+        setHintLensActive(true);
+      } else if (item === 'combo_shield') {
+        setComboShieldArmed(true);
+      } else if (item === 'double_score') {
+        setDoubleScoreArmed(true);
       } else if (item === 'stasis_net') {
         setStasisActive(true);
       }
     },
     [
+      comboShieldArmed,
+      doubleScoreArmed,
       eliminatedIndices.length,
+      hintLensActive,
+      isUnlimitedTime,
       mode,
       onConsumeSupportItem,
       phase,
@@ -875,11 +1512,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   useEffect(() => {
     registerBattleController({
       selectAnswer: handleSelectAnswer,
+      selectOrbTier: handleSelectOrbTier,
       useItem: handleUseItem,
       confirmContinue: handleConfirmContinue,
       readQuestion: handleReadQuestion,
       togglePassageZoom: handleTogglePassageZoom,
       toggleTranscript: handleToggleTranscript,
+      teacherAdjustTeamScore: handleTeacherAdjustTeamScore,
       handleEscape,
     });
     return () => registerBattleController(null);
@@ -888,6 +1527,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     handleEscape,
     handleReadQuestion,
     handleSelectAnswer,
+    handleSelectOrbTier,
+    handleTeacherAdjustTeamScore,
     handleTogglePassageZoom,
     handleToggleTranscript,
     handleUseItem,
@@ -924,20 +1565,28 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         ? partyMatch.teams[partyMatch.activeTeamIndex].combo
         : 0;
 
-  // Smart Auto-Scale for Answer Text (handles long Sentence Transformation answers gracefully without clipping!)
-  const maxOptionLength = Math.max(...options.map((o) => o.length));
-  const optionFontClass =
-    maxOptionLength > 52
-      ? 'text-sm xl:text-[17px] leading-snug'
-      : maxOptionLength > 34
-        ? 'text-base xl:text-[19px] leading-snug'
-        : 'text-lg xl:text-[22px] leading-tight';
+  // Smart Auto-Scale & Adaptive Answer Layout (0% clipping; >= 42 chars or multiline -> 1-column 4 full-width bars!)
+  const maxOptionLength = Math.max(...options.map((o) => o.trim().length));
+  const { questionClass: smartQuestionFontClass, optionClass: smartOptionFontClass } =
+    getSmartFontSizes(question.question, maxOptionLength);
+  const isSingleColumnAnswers = options.some(
+    (o) => o.trim().length >= 42 || o.includes('\n')
+  );
+  const isLongQuestionLayout =
+    isSingleColumnAnswers ||
+    question.question.length > 115 ||
+    question.question.includes('=>') ||
+    question.question.includes('⇒');
 
   const monsterHoverTiltDeg =
     phase === 'QUESTION' && hoveredOptionIdx !== null
-      ? hoveredOptionIdx % 2 === 0
-        ? -2.2
-        : 2.2
+      ? isSingleColumnAnswers
+        ? hoveredOptionIdx < 2
+          ? -1.8
+          : 1.8
+        : hoveredOptionIdx % 2 === 0
+          ? -2.2
+          : 2.2
       : 0;
 
   const monsterAnimClass =
@@ -957,14 +1606,35 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 ? 'animate-idle-rare'
                 : 'animate-idle-common';
 
+  // Floating Monster Nameplate Border by Rarity (Silver Common / Gold Rare / Fiery Crimson-Purple Boss)
+  const monsterNameplateClass =
+    monster.rarity === 'legendary'
+      ? 'border-2 border-fuchsia-400 bg-gradient-to-r from-rose-950/92 via-fuchsia-950/92 to-amber-950/90 shadow-[0_0_26px_rgba(217,70,239,0.55),inset_0_1px_0_rgba(254,240,138,0.45)]'
+      : monster.rarity === 'rare'
+        ? 'border-2 border-amber-300 bg-gradient-to-r from-slate-950/92 via-amber-950/85 to-slate-950/92 shadow-[0_0_22px_rgba(250,204,21,0.45),inset_0_1px_0_rgba(254,240,138,0.4)]'
+        : 'border-2 border-slate-300/80 bg-slate-950/90 shadow-[0_0_16px_rgba(203,213,225,0.28),inset_0_1px_0_rgba(255,255,255,0.3)]';
+
+  const activePartyTeam =
+    mode === 'party' && partyMatch
+      ? partyMatch.teams[partyMatch.activeTeamIndex]
+      : null;
+  const activePartyMascot = activePartyTeam
+    ? getTeamMascot(activePartyTeam.mascotId)
+    : null;
+  const isLeftPedestalCelebrating =
+    phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK' || phase === 'CAPTURE_SUCCESS';
+  const isLeftPedestalDazed = phase === 'ANSWER_WRONG' || phase === 'ORB_SHATTER';
+
   return (
     <div
       className={`h-screen w-screen overflow-hidden ${
         phase === 'ANSWER_WRONG'
           ? 'animate-camera-shake'
-          : bossLandingThud
-            ? 'animate-camera-thud'
-            : ''
+          : comboShake
+            ? 'animate-combo-shake'
+            : bossLandingThud
+              ? 'animate-camera-thud'
+              : ''
       }`}
     >
       <StageBackdrop bgKey={activeRegionInfo.bgKey}>
@@ -975,599 +1645,943 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           urgent={isUrgent}
           itemCutInText={itemCutInText}
           showSlashFx={showSlashFx}
+          hitStopKey={hitStopKey}
           floatingRewards={floatingRewards}
+          scoreBreakdown={scoreBreakdownPopup}
         />
 
-        <div className="tv-safe-zone relative z-20 flex h-full w-full flex-col gap-2.5">
-          {/* ==================== TOP STAGE AREA (58% HEIGHT) ==================== */}
-          <div className="relative flex-[58] min-h-0 flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/40 bg-slate-950/20">
-            {/* TOP HUD ROW */}
-            <div className="relative z-20 flex items-start justify-between gap-4 p-3 xl:p-3.5">
-              {/* TOP-LEFT HUD */}
-              {mode === 'solo' ? (
-                <div className="anime-glass clip-angled-sm flex items-center gap-3.5 px-4 py-2">
-                  <TrainerAvatarSprite className="h-11 w-11 shrink-0 rounded-lg border border-sky-400/50" />
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2.5 text-sm font-bold text-white">
-                      <span>{save.trainerName}</span>
-                      <span aria-hidden="true" className="text-slate-500">·</span>
-                      <span style={{ color: activeRegionInfo.accentColor }}>
-                        {activeRegionInfo.name}
+        {/* 16:9 TV SAFE ZONE (24px margin) — 3-TIER HUD ARCHITECTURE */}
+        <div className="tv-safe-zone relative z-20 flex h-full w-full flex-col justify-between gap-2">
+          {/* ==================== TIER 1: TOP HUD BAR (~14% HEIGHT) ==================== */}
+          <div className="relative z-30 shrink-0 flex items-center justify-between gap-2.5">
+            {/* TOP-LEFT: Team Luminous Mascot Scoreboard (Party) OR Solo Trainer HUD */}
+            {mode === 'solo' ? (
+              <div className="anime-glass clip-angled-sm flex items-center gap-3 px-3.5 py-2 shrink-0">
+                <TrainerAvatarSprite className="h-11 w-11 xl:h-12 xl:w-12 shrink-0 rounded-lg border border-sky-400/60" />
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs xl:text-sm font-bold text-white">
+                    <span>{save.trainerName}</span>
+                    <span aria-hidden="true" className="text-slate-500">·</span>
+                    <span style={{ color: activeRegionInfo.accentColor }}>
+                      {activeRegionInfo.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 text-xs xl:text-sm font-bold tabular-nums">
+                    <span className="flex items-center gap-1 text-emerald-300" title="Điểm Trận Đấu">
+                      <Trophy className="h-4 w-4 text-amber-300" />
+                      <RollingNumber
+                        value={soloScore}
+                        className="font-display text-sm xl:text-base font-black text-white"
+                      />
+                      <span className="text-[11px] text-slate-300">đ</span>
+                    </span>
+                    <span className="flex items-center gap-1 text-rose-400" title="Tim / Mạng">
+                      <Heart className="h-4 w-4 fill-rose-500 text-rose-400" />
+                      <span>
+                        {save.hearts}/{save.maxHearts}
                       </span>
-                    </div>
-                    <div className="flex items-center gap-3.5 text-sm font-bold tabular-nums">
-                      <span className="flex items-center gap-1.5 text-sky-300" title="Cầu Thu Phục">
-                        <CaptureOrbSprite className="h-5 w-5" />
-                        <span>{save.inventory.orbs}</span>
-                      </span>
-                      <span className="flex items-center gap-1 text-rose-400" title="Tim / Mạng">
-                        <Heart className="h-4 w-4 fill-rose-500 text-rose-400" />
-                        <span>
-                          {save.hearts}/{save.maxHearts}
-                        </span>
-                      </span>
-                      <span className="flex items-center gap-1 text-amber-300" title="Vàng">
-                        <Coins className="h-4 w-4" />
-                        <span>{save.gold.toLocaleString('vi-VN')}</span>
-                      </span>
-                      <span
-                        key={comboPopKey}
-                        className={`flex items-center gap-1 transition-all ${
-                          comboPopKey > 0 && currentComboDisplay > 0 ? 'animate-combo-pop' : ''
-                        } ${
-                          currentComboDisplay >= 3
-                            ? 'text-orange-400 scale-110 drop-shadow-[0_0_10px_rgba(249,115,22,0.8)]'
-                            : currentComboDisplay > 0
-                              ? 'text-amber-300'
-                              : 'text-slate-500'
+                    </span>
+                    <span className="flex items-center gap-1 text-amber-300" title="Vàng">
+                      <Coins className="h-4 w-4" />
+                      <span>{save.gold.toLocaleString('vi-VN')}</span>
+                    </span>
+                    <span
+                      key={comboPopKey}
+                      className={`flex items-center gap-1 transition-all ${
+                        comboPopKey > 0 && currentComboDisplay > 0 ? 'animate-combo-pop' : ''
+                      } ${
+                        currentComboDisplay >= 3
+                          ? 'text-orange-400 scale-110 drop-shadow-[0_0_12px_rgba(249,115,22,0.9)]'
+                          : currentComboDisplay > 0
+                            ? 'text-amber-300'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      <Flame
+                        className={`h-4 w-4 ${
+                          currentComboDisplay > 0 ? 'fill-orange-400' : ''
                         }`}
-                      >
-                        <Flame
-                          className={`h-4 w-4 ${
-                            currentComboDisplay > 0 ? 'fill-orange-400' : ''
-                          }`}
-                        />
-                        <span>Combo {currentComboDisplay}x</span>
-                      </span>
-                    </div>
+                      />
+                      <span>x{currentComboDisplay}</span>
+                    </span>
                   </div>
                 </div>
-              ) : (
-                partyMatch && (
-                  <div className="anime-glass clip-angled-sm flex items-center gap-4 px-4 py-2">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-amber-300">
-                        <span className="font-display">
-                          VÒNG {partyMatch.currentRound}/{partyMatch.config.totalRounds}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          LƯỢT CỦA:{' '}
-                          <strong className="text-white">
-                            {partyMatch.teams[partyMatch.activeTeamIndex].name}
-                          </strong>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        {partyMatch.teams.map((t, tIdx) => {
-                          const active = partyMatch.activeTeamIndex === tIdx;
-                          return (
+              </div>
+            ) : (
+              partyMatch && (
+                <div className="flex flex-col gap-1 shrink-0">
+                  <div className="flex items-center gap-2.5">
+                    {partyMatch.teams.map((t, tIdx) => {
+                      const teamIdx = tIdx as 0 | 1;
+                      const isActiveTurn = partyMatch.activeTeamIndex === tIdx;
+                      const mascot = getTeamMascot(t.mascotId);
+                      const isCelebrating = isActiveTurn && isLeftPedestalCelebrating;
+                      const isDazed = isActiveTurn && isLeftPedestalDazed;
+
+                      return (
+                        <div
+                          key={t.id}
+                          className={`group relative flex items-center gap-2 xl:gap-2.5 rounded-xl px-2.5 py-1.5 xl:px-3 xl:py-1.5 transition-all duration-400 backdrop-blur-md ${
+                            isActiveTurn
+                              ? `bg-gradient-to-br ${mascot.gradientClass} border-2 scale-100 opacity-100 z-10 ${
+                                  isDazed ? 'animate-answer-headshake' : ''
+                                }`
+                              : 'bg-slate-950/75 border border-slate-700/65 scale-95 opacity-45 grayscale-[30%] hover:opacity-95 hover:grayscale-0'
+                          }`}
+                          style={
+                            isActiveTurn
+                              ? {
+                                  borderColor: mascot.primaryColor,
+                                  boxShadow: `0 0 26px ${mascot.glowRgba.replace('0.85', '0.62')}, inset 0 1px 0 rgba(255,255,255,0.28)`,
+                                }
+                              : undefined
+                          }
+                        >
+                          {/* Turn-Switch Shockwave Ring on Active Card */}
+                          {isActiveTurn && turnSwitchSeq > 0 && (
                             <div
-                              key={t.id}
-                              className={`flex items-center gap-2 rounded-lg px-3 py-1 border transition-all ${
-                                active
-                                  ? t.id === 1
-                                    ? 'bg-sky-500/25 border-sky-300 text-white'
-                                    : 'bg-rose-500/25 border-rose-300 text-white'
-                                  : 'bg-slate-900/60 border-slate-700/60 text-slate-400'
-                              }`}
-                            >
+                              key={`ring-${t.id}-${turnSwitchSeq}`}
+                              className="animate-mascot-turn-ring pointer-events-none absolute -inset-1 rounded-xl border-2"
+                              style={{ borderColor: mascot.primaryColor }}
+                            />
+                          )}
+
+                          {/* Team Mascot (Active scaled 1.15x with Neon Halo!) */}
+                          <div
+                            key={isActiveTurn ? `pop-${t.id}-${turnSwitchSeq}` : `idle-${t.id}`}
+                            className={`shrink-0 transition-transform duration-300 ${
+                              isActiveTurn
+                                ? 'animate-mascot-turn-pop scale-[1.15]'
+                                : 'scale-95'
+                            }`}
+                          >
+                            <TeamMascotArtwork
+                              mascotId={mascot.id}
+                              active={isActiveTurn}
+                              dimmed={!isActiveTurn}
+                              showAura={isActiveTurn}
+                              showSparks={isActiveTurn}
+                              celebrating={isCelebrating}
+                              dazed={isDazed}
+                              className="h-11 w-11 xl:h-13 xl:w-13"
+                            />
+                          </div>
+
+                          {/* Team Status, Name, Rolling Score & Combo */}
+                          <div className="min-w-0 space-y-0.5">
+                            {isActiveTurn ? (
+                              <div
+                                className="flex items-center gap-1 text-[10px] xl:text-[11px] font-black uppercase tracking-wider animate-pulse whitespace-nowrap"
+                                style={{ color: mascot.primaryColor }}
+                              >
+                                <Zap className="h-3 w-3 fill-current shrink-0" />
+                                <span>LƯỢT {t.name}</span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] font-semibold text-slate-400 whitespace-nowrap">
+                                Đang chờ lượt...
+                              </div>
+                            )}
+
+                            <div className="flex items-baseline gap-1.5">
                               <span
-                                className={`text-sm font-extrabold ${
-                                  t.id === 1 ? 'text-sky-300' : 'text-rose-300'
+                                className={`font-display text-xs xl:text-sm font-black truncate max-w-[80px] xl:max-w-[104px] ${
+                                  isActiveTurn ? 'text-white' : 'text-slate-300'
                                 }`}
                               >
                                 {t.name}
                               </span>
-                              <span className="font-display text-base font-black tabular-nums text-white">
-                                {t.score}
-                              </span>
-                              <span className="text-xs text-slate-300 tabular-nums">
-                                ({t.capturedCount} thú)
-                              </span>
+                              <RollingNumber
+                                value={t.score}
+                                className="font-display text-base xl:text-xl font-black text-white"
+                              />
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )
-              )}
 
-              {/* TOP-RIGHT HUD: Monster Info + Shields + Circular Timer + TTS/Audio/Fullscreen */}
-              <div className="flex items-start gap-2.5">
-                <div className="anime-glass clip-angled-sm flex items-center gap-3.5 px-4 py-2">
-                  <div className="text-right space-y-0.5">
-                    <div className="flex items-center justify-end gap-2">
-                      <span className="text-xs font-bold" style={{ color: elMeta.color }}>
-                        {elMeta.label}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-500">·</span>
-                      <span className={`text-xs font-bold ${rarityMeta.textClass}`}>
-                        {rarityMeta.label}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      <span className="font-display text-base xl:text-lg font-black text-white">
-                        {monster.name}
-                      </span>
-                      <span className="flex items-center text-amber-400">
-                        {Array.from({ length: monster.stars }).map((_, i) => (
-                          <Star key={i} className="h-3.5 w-3.5 fill-amber-400" />
-                        ))}
-                      </span>
-                    </div>
-                    {monster.shieldLayers > 0 && (
-                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                        <Shield className="h-3.5 w-3.5 text-amber-300" />
-                        <span className="text-xs font-bold text-amber-200 mr-1">
-                          Khiên {shieldsLeft}/{monster.shieldLayers}
-                        </span>
-                        {Array.from({ length: monster.shieldLayers }).map((_, i) => (
-                          <span
-                            key={i}
-                            className={`h-2 w-7 rounded-sm transition-all duration-300 ${
-                              i < shieldsLeft
-                                ? 'bg-gradient-to-r from-amber-300 to-orange-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]'
-                                : 'bg-slate-800 border border-slate-700'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                    )}
+                            <div className="flex items-center gap-2 text-[10px] xl:text-[11px] font-bold tabular-nums">
+                              <span className={isActiveTurn ? 'text-emerald-300' : 'text-slate-400'}>
+                                {t.capturedCount} thú
+                              </span>
+                              {t.combo >= 2 && (
+                                <span
+                                  key={isActiveTurn ? comboPopKey : undefined}
+                                  className={`flex items-center gap-0.5 text-amber-300 ${
+                                    isActiveTurn ? 'animate-combo-pop' : ''
+                                  }`}
+                                >
+                                  <Flame className="h-3 w-3 fill-orange-400 text-orange-400" />
+                                  <span>x{t.combo}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Teacher Live Quick +50 / -50 Score Buttons (hover/focus or F1/F2) */}
+                          <div className="absolute -bottom-3 right-1.5 z-30 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+                            <button
+                              type="button"
+                              onClick={() => handleTeacherAdjustTeamScore(teamIdx, 50)}
+                              title={`Thưởng nóng +50 điểm cho ${t.name} (Phím F${t.id})`}
+                              className="rounded bg-emerald-500 hover:bg-emerald-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950 shadow-md cursor-pointer border border-emerald-200"
+                            >
+                              +50
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleTeacherAdjustTeamScore(teamIdx, -50)}
+                              title={`Trừ 50 điểm cho ${t.name}`}
+                              className="rounded bg-rose-500 hover:bg-rose-400 px-1.5 py-0.5 text-[10px] font-black text-white shadow-md cursor-pointer border border-rose-200"
+                            >
+                              -50
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  <CircularEnergyTimer
-                    timeLeft={timeLeft}
-                    maxTime={maxTime}
-                    frozen={isTimerFrozen}
-                    freezeLabel={timerFreezeLabel}
-                    urgent={isUrgent}
-                    unlimited={isUnlimitedTime}
-                  />
+                  {/* Compact Live Tug-of-War Progress Strip underneath Team Cards */}
+                  <div className="hidden lg:block w-full max-w-[430px]">
+                    <ScoreTugOfWarBar
+                      team1={partyMatch.teams[0]}
+                      team2={partyMatch.teams[1]}
+                      suddenDeath={partyMatch.suddenDeath}
+                    />
+                  </div>
                 </div>
+              )
+            )}
 
-                <UtilityControls
-                  muted={save.audio.muted}
-                  isFullscreen={isFullscreen}
-                  onToggleMute={onToggleMute}
-                  onToggleFullscreen={onToggleFullscreen}
-                  onBack={onBack}
-                  backLabel="Thoát"
-                />
+            {/* TOP-CENTER: Region/Test Badge + Question Progress + SVG Countdown Timer */}
+            <div className="anime-glass clip-angled-sm flex items-center gap-3 px-4 py-1.5 min-w-0">
+              <div className="min-w-0 text-right space-y-0.5">
+                <div className="flex items-center justify-end gap-1.5 text-[11px] xl:text-xs font-extrabold tracking-wide">
+                  <span style={{ color: activeRegionInfo.accentColor }} className="shrink-0">
+                    {activeRegionInfo.name}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-500">·</span>
+                  <span className="text-sky-300 shrink-0">{question.className}</span>
+                </div>
+                <div className="font-display text-xs xl:text-sm font-black text-white truncate max-w-[180px] xl:max-w-[260px]">
+                  {question.testName}
+                </div>
+                <div className="flex items-center justify-end gap-2 text-[11px] xl:text-xs font-extrabold tabular-nums">
+                  {mode === 'party' && partyMatch ? (
+                    <span className="text-amber-300">
+                      {partyMatch.suddenDeath
+                        ? '⚡ VÒNG PHỤ'
+                        : `Vòng ${partyMatch.currentRound}/${partyMatch.config.totalRounds}`}
+                    </span>
+                  ) : (
+                    <span className="text-amber-300 truncate max-w-[110px]">{question.section}</span>
+                  )}
+                  <span aria-hidden="true" className="text-slate-500">·</span>
+                  <span className="font-display text-emerald-300">
+                    Câu {questionIndexDisplay}/{totalQuestionsInTest}
+                  </span>
+                </div>
               </div>
+
+              <CircularEnergyTimer
+                timeLeft={timeLeft}
+                maxTime={maxTime}
+                frozen={isTimerFrozen}
+                freezeLabel={timerFreezeLabel}
+                urgent={isUrgent}
+                unlimited={isUnlimitedTime}
+              />
             </div>
 
-            {/* CENTER ARENA STAGE (Auto Split-Screen when Reading Passage exists!) */}
-            <div className="relative flex flex-1 min-h-0 flex-col">
+            {/* TOP-RIGHT: Independent 72x72 Action & Support Dock (1-6 + 7-8) + Utility Controls */}
+            <div className="flex items-start gap-2 shrink-0">
+              <TopRightActionDock
+                mode={mode}
+                inventory={save.inventory}
+                disabled={phase !== 'QUESTION'}
+                compact={hasPassage}
+                activeOrbTier={activeOrbTier}
+                onSelectOrbTier={handleSelectOrbTier}
+                onUseSupportItem={(id) => handleUseItem(id)}
+                fiftyUsed={eliminatedIndices.length > 0}
+                timeDisabled={isUnlimitedTime}
+                hintActive={hintLensActive}
+                comboShieldArmed={comboShieldArmed}
+                doubleScoreArmed={doubleScoreArmed}
+                partyUsedOrbs={partyUsedOrbs}
+              />
+
+              <UtilityControls
+                muted={save.audio.muted}
+                isFullscreen={isFullscreen}
+                onToggleMute={onToggleMute}
+                onToggleFullscreen={onToggleFullscreen}
+                onBack={onBack}
+                backLabel="Thoát"
+              />
+            </div>
+          </div>
+
+          {/* ==================== TIER 2: CENTER BATTLE ARENA (~44% HEIGHT) ==================== */}
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden rounded-2xl border border-slate-700/45 bg-slate-950/20">
+            {/* 0.85s Anime Turn-Switch Spotlight Banner (Party Mode) */}
+            {mode === 'party' && turnBanner && (
               <div
-                className={`relative flex-1 min-h-0 ${
-                  hasPassage
-                    ? 'grid grid-cols-12 items-stretch gap-3 px-3 pb-2.5'
-                    : 'flex items-center justify-center'
-                }`}
+                key={turnBanner.id}
+                className="animate-turn-switch-banner pointer-events-none absolute top-2 left-1/2 z-30 -translate-x-1/2"
               >
-                {/* LEFT COLUMN (~58%): ANIME READING PASSAGE CARD (Split-Screen Mode) */}
-                {hasPassage && question.passage && (
-                  <div className="col-span-7 flex min-h-0 flex-col gap-2 z-20">
-                    <div className="flex-1 min-h-0">
-                      <ReadingPassagePanel
-                        passage={question.passage}
-                        accentColor={elMeta.color}
-                        glowRgba={elMeta.glow}
-                        fontSize={passageFontSize}
-                        onChangeFontSize={setPassageFontSize}
-                        groupPosition={groupMeta.position}
-                        groupTotal={groupMeta.total}
-                        isReadingAloud={isReadingPassageAloud}
-                        onToggleReadPassage={handleToggleReadPassage}
-                        onOpenFullscreen={() => setPassageZoomOpen(true)}
-                        readingPrepPaused={readingPrepPaused && phase === 'QUESTION'}
-                        onStartAnswering={() => {
-                          audioEngine.playSfx('click');
-                          setReadingPrepPaused(false);
-                        }}
-                      />
+                <div
+                  className="clip-angled-sm flex items-center gap-3 border-2 bg-slate-950/92 px-5 py-2 backdrop-blur-md"
+                  style={{
+                    borderColor: turnBanner.primaryColor,
+                    boxShadow: `0 0 32px ${turnBanner.glowRgba}`,
+                  }}
+                >
+                  <TeamMascotArtwork
+                    mascotId={turnBanner.mascotId}
+                    active
+                    className="h-9 w-9 shrink-0"
+                  />
+                  <div className="whitespace-nowrap">
+                    <div
+                      className="font-display text-xs xl:text-sm font-black uppercase tracking-wider"
+                      style={{ color: turnBanner.primaryColor }}
+                    >
+                      ⚡ LƯỢT TIẾP THEO · VÒNG {turnBanner.round}
                     </div>
-                    {hasListening && (
-                      <ListeningPlayerBar
-                        playback={listeningState}
-                        hasTranscript={hasTranscript}
-                        transcriptOpen={transcriptOpen}
-                        groupPosition={groupMeta.position}
-                        groupTotal={groupMeta.total}
-                        compact
-                        onTogglePlay={() => listeningAudioService.togglePlay()}
-                        onRestart={() => listeningAudioService.restart()}
-                        onSeek={(sec) => listeningAudioService.seek(sec)}
-                        onChangeRate={(r) => listeningAudioService.setRate(r)}
-                        onToggleTranscript={handleToggleTranscript}
+                    <div className="font-display text-base xl:text-lg font-black text-white">
+                      {turnBanner.teamName} ({turnBanner.mascotName})!
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Elemental Energy Beam from Left Mascot Pedestal -> Right Wild Monster on Correct Answer */}
+            {(phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK') && (() => {
+              const beamColor = activePartyMascot ? activePartyMascot.primaryColor : '#38bdf8';
+              const beamStartX = hasPassage ? 560 : 210;
+              const beamEndX = hasPassage ? 780 : 760;
+              return (
+                <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                  <svg
+                    viewBox="0 0 1000 400"
+                    preserveAspectRatio="none"
+                    className="h-full w-full"
+                  >
+                    <defs>
+                      <filter id="mascotBeamGlow">
+                        <feGaussianBlur stdDeviation="7" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    </defs>
+                    <g
+                      className="animate-mascot-beam"
+                      style={{ transformOrigin: `${beamStartX}px 230px` }}
+                    >
+                      <line
+                        x1={beamStartX}
+                        y1="230"
+                        x2={beamEndX}
+                        y2="210"
+                        stroke={beamColor}
+                        strokeWidth="24"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                        filter="url(#mascotBeamGlow)"
                       />
+                      <line
+                        x1={beamStartX}
+                        y1="230"
+                        x2={beamEndX}
+                        y2="210"
+                        stroke="#ffffff"
+                        strokeWidth="8"
+                        strokeLinecap="round"
+                        opacity="0.96"
+                      />
+                      <circle
+                        cx={beamEndX}
+                        cy="210"
+                        r="32"
+                        fill={beamColor}
+                        opacity="0.72"
+                        filter="url(#mascotBeamGlow)"
+                      />
+                    </g>
+                  </svg>
+                </div>
+              );
+            })()}
+
+            <div
+              className={`relative flex-1 min-h-0 ${
+                hasPassage
+                  ? 'grid grid-cols-12 items-stretch gap-3 p-2.5'
+                  : 'grid grid-cols-12 items-center px-6 py-2'
+              }`}
+            >
+              {/* READING SPLIT-SCREEN LEFT COLUMN (7 cols) OR LEFT DUEL PEDESTAL (5 cols) */}
+              {hasPassage && question.passage ? (
+                <div className="col-span-7 flex min-h-0 flex-col gap-2 z-20">
+                  <div className="flex-1 min-h-0">
+                    <ReadingPassagePanel
+                      passage={question.passage}
+                      accentColor={elMeta.color}
+                      glowRgba={elMeta.glow}
+                      fontSize={passageFontSize}
+                      onChangeFontSize={setPassageFontSize}
+                      groupPosition={groupMeta.position}
+                      groupTotal={groupMeta.total}
+                      isReadingAloud={isReadingPassageAloud}
+                      onToggleReadPassage={handleToggleReadPassage}
+                      onOpenFullscreen={() => setPassageZoomOpen(true)}
+                      readingPrepPaused={readingPrepPaused && phase === 'QUESTION'}
+                      onStartAnswering={() => {
+                        audioEngine.playSfx('click');
+                        setReadingPrepPaused(false);
+                      }}
+                    />
+                  </div>
+                  {hasListening && (
+                    <ListeningPlayerBar
+                      playback={listeningState}
+                      hasTranscript={hasTranscript}
+                      transcriptOpen={transcriptOpen}
+                      groupPosition={groupMeta.position}
+                      groupTotal={groupMeta.total}
+                      compact
+                      onTogglePlay={() => listeningAudioService.togglePlay()}
+                      onRestart={() => listeningAudioService.restart()}
+                      onSeek={(sec) => listeningAudioService.seek(sec)}
+                      onChangeRate={(r) => listeningAudioService.setRate(r)}
+                      onToggleTranscript={handleToggleTranscript}
+                    />
+                  )}
+                </div>
+              ) : (
+                /* LEFT PEDESTAL: Active Team Mascot / Solo Trainer + Energy Ring + Ready Capture Orb */
+                <div className="col-span-5 relative flex h-full flex-col items-center justify-end pb-3 z-10">
+                  {/* Glowing Elemental Energy Pedestal Ring */}
+                  <div className="pointer-events-none absolute bottom-2 flex items-center justify-center">
+                    <div
+                      className="h-11 w-56 xl:w-68 rounded-full blur-md opacity-70"
+                      style={{
+                        background: `radial-gradient(ellipse, ${
+                          activePartyMascot ? activePartyMascot.glowRgba : 'rgba(56,189,248,0.65)'
+                        }, transparent 72%)`,
+                      }}
+                    />
+                    <div
+                      className="absolute h-8 w-52 xl:w-64 rounded-full border-2 opacity-75"
+                      style={{
+                        borderColor: activePartyMascot
+                          ? activePartyMascot.primaryColor
+                          : '#38bdf8',
+                        boxShadow: `0 0 24px ${
+                          activePartyMascot ? activePartyMascot.glowRgba : 'rgba(56,189,248,0.55)'
+                        }`,
+                      }}
+                    />
+                  </div>
+
+                  {/* Active Team Mascot (Party) OR Solo Trainer Avatar on Left Pedestal */}
+                  <div className="relative z-10 flex items-end gap-3 xl:gap-4">
+                    {activePartyTeam && activePartyMascot ? (
+                      <div className="flex flex-col items-center">
+                        <div
+                          className="mb-1 rounded-lg border px-3 py-0.5 text-[11px] xl:text-xs font-black tracking-wider bg-slate-950/88 backdrop-blur-md whitespace-nowrap"
+                          style={{
+                            borderColor: activePartyMascot.primaryColor,
+                            color: activePartyMascot.primaryColor,
+                            boxShadow: `0 0 14px ${activePartyMascot.glowRgba.replace('0.85', '0.45')}`,
+                          }}
+                        >
+                          LƯỢT {activePartyTeam.name.toUpperCase()} · {activePartyMascot.name}
+                        </div>
+                        <TeamMascotArtwork
+                          mascotId={activePartyMascot.id}
+                          active
+                          showAura
+                          showSparks
+                          celebrating={isLeftPedestalCelebrating}
+                          dazed={isLeftPedestalDazed}
+                          className={
+                            isLongQuestionLayout
+                              ? 'h-[16vh] w-[16vh] xl:h-[19vh] xl:w-[19vh]'
+                              : 'h-[20vh] w-[20vh] xl:h-[23vh] xl:w-[23vh]'
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center">
+                        <div className="mb-1 rounded-lg border border-sky-400/70 bg-slate-950/88 px-3 py-0.5 text-[11px] xl:text-xs font-black tracking-wider text-sky-300 backdrop-blur-md">
+                          HUẤN LUYỆN VIÊN · {save.trainerName.toUpperCase()}
+                        </div>
+                        <div
+                          className={`relative rounded-2xl border-2 border-sky-400/70 bg-slate-900/80 p-1.5 shadow-[0_0_26px_rgba(56,189,248,0.4)] ${
+                            isLeftPedestalCelebrating
+                              ? 'animate-mascot-celebrate'
+                              : isLeftPedestalDazed
+                                ? 'animate-mascot-daze'
+                                : 'animate-float-idle'
+                          }`}
+                        >
+                          <TrainerAvatarSprite
+                            className={
+                              isLongQuestionLayout
+                                ? 'h-[14vh] w-[14vh] rounded-xl'
+                                : 'h-[17vh] w-[17vh] xl:h-[19vh] xl:w-[19vh] rounded-xl'
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Ready Capture Orb right beside Left Pedestal (Anticipation Pullback before Parabolic Throw!) */}
+                    {!isOrbCentered &&
+                      phase !== 'THROW_ARC' &&
+                      phase !== 'MONSTER_ESCAPE' &&
+                      phase !== 'EXPLAIN' && (
+                        <div className="flex flex-col items-center pb-2">
+                          <div
+                            className={
+                              phase === 'ANSWER_RIGHT'
+                                ? 'animate-orb-anticipation'
+                                : 'animate-float-idle'
+                            }
+                          >
+                            <CaptureOrbSprite
+                              orbTier={activeOrbTier}
+                              glowing={phase === 'ANSWER_RIGHT'}
+                              className="h-14 w-14 xl:h-16 xl:w-16"
+                            />
+                          </div>
+                          <span className="mt-1 rounded bg-slate-950/85 border border-slate-700/80 px-2 py-0.5 text-[10px] xl:text-[11px] font-extrabold text-sky-200 whitespace-nowrap">
+                            {phase === 'ANSWER_RIGHT'
+                              ? 'Đang lấy đà...'
+                              : activeOrbTier === 'master'
+                                ? 'Cầu Huyền Thoại'
+                                : activeOrbTier === 'great'
+                                  ? 'Cầu Siêu Cấp'
+                                  : 'Cầu Thường'}
+                          </span>
+                        </div>
+                      )}
+                  </div>
+                </div>
+              )}
+
+              {/* OPEN CENTER FLIGHT LANE (2 cols in Duel Mode) */}
+              {!hasPassage && <div className="col-span-2 h-full" />}
+
+              {/* RIGHT PEDESTAL: Floating Rarity Nameplate + Wild Monster (max-h-34vh) + Parabolic Capture Target */}
+              <div
+                className={`relative flex h-full flex-col items-center justify-end pb-3 transition-transform duration-500 ease-out ${
+                  hasPassage ? 'col-span-5 min-h-0' : 'col-span-5'
+                }`}
+                style={{
+                  transform: isStageZoomed ? 'scale(1.14)' : 'scale(1)',
+                }}
+              >
+                {/* FLOATING MONSTER NAMEPLATE + ELEMENT + HP/SHIELD BAR ABOVE MONSTER HEAD */}
+                {!isMonsterHidden && (
+                  <div
+                    className={`clip-angled-sm relative z-20 mb-1.5 flex flex-col gap-1 px-4 py-1.5 backdrop-blur-md ${monsterNameplateClass}`}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className="font-display text-sm xl:text-lg font-black text-white whitespace-nowrap">
+                          {monster.name}
+                        </span>
+                        <span className="flex items-center text-amber-400">
+                          {Array.from({ length: monster.stars }).map((_, i) => (
+                            <Star key={i} className="h-3.5 w-3.5 fill-amber-400" />
+                          ))}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] xl:text-xs font-extrabold whitespace-nowrap">
+                        <span style={{ color: elMeta.color }}>{elMeta.label}</span>
+                        <span aria-hidden="true" className="text-slate-500">·</span>
+                        <span className={rarityMeta.textClass}>{rarityMeta.label}</span>
+                      </div>
+                    </div>
+
+                    {/* HP / Energy Shield Bar */}
+                    {monster.shieldLayers > 0 ? (
+                      <div className="flex items-center gap-1.5">
+                        <Shield className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                        <span className="text-[11px] font-black text-amber-200 whitespace-nowrap">
+                          Khiên {shieldsLeft}/{monster.shieldLayers}
+                        </span>
+                        <div className="flex flex-1 items-center gap-1">
+                          {Array.from({ length: monster.shieldLayers }).map((_, i) => (
+                            <span
+                              key={i}
+                              className={`h-2.5 flex-1 min-w-[26px] rounded-sm transition-all duration-300 ${
+                                i < shieldsLeft
+                                  ? 'bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]'
+                                  : 'bg-slate-800 border border-slate-700'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black tracking-wider text-emerald-300">
+                          HP
+                        </span>
+                        <div className="h-2 flex-1 min-w-[120px] overflow-hidden rounded-full bg-slate-900 border border-slate-700/80">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{
+                              width: phase === 'ANSWER_RIGHT' ? '25%' : '100%',
+                              background:
+                                monster.rarity === 'rare'
+                                  ? 'linear-gradient(90deg, #f59e0b, #fde047)'
+                                  : 'linear-gradient(90deg, #10b981, #34d399)',
+                            }}
+                          />
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
 
-                {/* MONSTER ARENA (Full Center in Normal/Listening Mode | Right ~42% Column in Reading Split-Screen) */}
-                <div
-                  className={`relative flex items-center justify-center transition-transform duration-500 ease-out ${
-                    hasPassage ? 'col-span-5 h-full min-h-0' : 'h-full w-full'
-                  }`}
-                  style={{
-                    transform: isStageZoomed ? 'scale(1.15)' : 'scale(1)',
-                  }}
-                >
-                  {/* Ground Pedestal & Shockwave */}
-                  <div className="pointer-events-none absolute bottom-3 flex items-center justify-center">
+                {/* Ground Shadow Pedestal & Shockwave */}
+                <div className="pointer-events-none absolute bottom-2 flex items-center justify-center">
+                  <div
+                    className={`${hasPassage ? 'h-10 w-52' : 'h-12 w-68'} rounded-full blur-md opacity-65`}
+                    style={{
+                      background: `radial-gradient(ellipse, ${elMeta.glow}, transparent 72%)`,
+                    }}
+                  />
+                  <div
+                    className={`${hasPassage ? 'h-6 w-44' : 'h-7 w-56'} absolute rounded-full bg-slate-950/75 blur-sm`}
+                  />
+                  {phase === 'ENCOUNTER' && (
                     <div
-                      className={`${hasPassage ? 'h-10 w-52' : 'h-12 w-68'} rounded-full blur-md opacity-60`}
-                      style={{
-                        background: `radial-gradient(ellipse, ${elMeta.glow}, transparent 72%)`,
-                      }}
+                      className={`animate-shockwave absolute ${hasPassage ? 'h-14 w-52' : 'h-18 w-68'} rounded-full border-4`}
+                      style={{ borderColor: elMeta.color }}
                     />
-                    {phase === 'ENCOUNTER' && (
-                      <div
-                        className={`animate-shockwave absolute ${hasPassage ? 'h-14 w-52' : 'h-18 w-68'} rounded-full border-4`}
-                        style={{ borderColor: elMeta.color }}
-                      />
-                    )}
-                    {stasisActive && (
-                      <div
-                        className={`absolute ${hasPassage ? 'h-14 w-56' : 'h-18 w-76'} rounded-full border-4 border-dashed border-emerald-400 shadow-[0_0_30px_rgba(16,185,129,0.85)] animate-pulse`}
-                      />
-                    )}
-                  </div>
-
-                  {/* Monster Sprite (Solid Drawing: transform-origin bottom center + Rarity Timing + Hover Appeal) */}
-                  {!isMonsterHidden && (
+                  )}
+                  {stasisActive && (
                     <div
-                      className="origin-monster relative z-10 transition-transform duration-200 ease-out"
-                      style={{
-                        transform: `rotate(${monsterHoverTiltDeg}deg)`,
-                      }}
+                      className={`absolute ${hasPassage ? 'h-14 w-56' : 'h-18 w-76'} rounded-full border-4 border-dashed border-emerald-400 shadow-[0_0_30px_rgba(16,185,129,0.85)] animate-pulse`}
+                    />
+                  )}
+                </div>
+
+                {/* Monster Sprite (max-height: 34vh + realistic drop-shadow + Rarity Timing) */}
+                {!isMonsterHidden && (
+                  <div
+                    className="origin-monster relative z-10 transition-transform duration-200 ease-out"
+                    style={{
+                      transform: `rotate(${monsterHoverTiltDeg}deg)`,
+                      filter: 'drop-shadow(0 16px 20px rgba(2, 6, 23, 0.72))',
+                    }}
+                  >
+                    <div
+                      key={
+                        phase === 'ENCOUNTER'
+                          ? `drop-${encounterAnimKey}`
+                          : `pose-${phase === 'SHIELD_BREAK' ? shieldsLeft : 'main'}`
+                      }
+                      className={`origin-monster relative ${monsterAnimClass}`}
                     >
+                      {(monster.rarity === 'rare' || monster.rarity === 'legendary') && (
+                        <div
+                          className="animate-aura-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-dashed opacity-55"
+                          style={{ borderColor: elMeta.color }}
+                        />
+                      )}
+
+                      {shieldsLeft > 0 && phase !== 'ABSORB_ZOOM' && (
+                        <div className="animate-shield-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-amber-300/85 bg-amber-400/10 shadow-[0_0_28px_rgba(250,204,21,0.45)]" />
+                      )}
+
+                      <MonsterArtwork
+                        monster={monster}
+                        evolved={false}
+                        className={
+                          isLongQuestionLayout
+                            ? 'h-[21vh] w-[21vh] max-h-[24vh] max-w-[24vh]'
+                            : hasPassage || hasListening
+                              ? 'h-[23vh] w-[23vh] max-h-[26vh] max-w-[26vh]'
+                              : 'h-[28vh] w-[28vh] xl:h-[31vh] xl:w-[31vh] max-h-[34vh] max-w-[34vh]'
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Ready Orb in Compact Split-Screen Mode */}
+                {hasPassage &&
+                  !isOrbCentered &&
+                  phase !== 'THROW_ARC' &&
+                  phase !== 'MONSTER_ESCAPE' &&
+                  phase !== 'EXPLAIN' && (
+                    <div className="absolute bottom-2 left-2 z-10 flex items-center gap-2">
                       <div
-                        key={phase === 'ENCOUNTER' ? `drop-${encounterAnimKey}` : `pose-${phase === 'SHIELD_BREAK' ? shieldsLeft : 'main'}`}
-                        className={`origin-monster relative ${monsterAnimClass}`}
+                        className={
+                          phase === 'ANSWER_RIGHT'
+                            ? 'animate-orb-anticipation'
+                            : 'animate-float-idle'
+                        }
                       >
-                        {(monster.rarity === 'rare' || monster.rarity === 'legendary') && (
-                          <div
-                            className="animate-aura-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-dashed opacity-55"
-                            style={{ borderColor: elMeta.color }}
-                          />
-                        )}
-
-                        {shieldsLeft > 0 && phase !== 'ABSORB_ZOOM' && (
-                          <div className="animate-shield-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-amber-300/85 bg-amber-400/10 shadow-[0_0_28px_rgba(250,204,21,0.45)]" />
-                        )}
-
-                        <MonsterArtwork
-                          monster={monster}
-                          evolved={false}
-                          className={
-                            hasPassage
-                              ? 'h-32 w-32 xl:h-44 xl:w-44'
-                              : hasListening
-                                ? 'h-32 w-32 xl:h-44 xl:w-44'
-                                : 'h-44 w-44 xl:h-56 xl:w-56'
-                          }
+                        <CaptureOrbSprite
+                          orbTier={activeOrbTier}
+                          glowing={phase === 'ANSWER_RIGHT'}
+                          className="h-11 w-11 xl:h-13 xl:w-13"
                         />
                       </div>
                     </div>
                   )}
 
-                  {/* Ready Capture Orb at Bottom-Left (Plays 140ms Anticipation Pullback during ANSWER_RIGHT) */}
-                  {!isOrbCentered &&
-                    phase !== 'THROW_ARC' &&
-                    phase !== 'MONSTER_ESCAPE' &&
-                    phase !== 'EXPLAIN' && (
+                {/* Beat 2: Parabolic Flying Capture Orb + 4 Motion-Trail Afterimages */}
+                {phase === 'THROW_ARC' && (
+                  <>
+                    {[28, 56, 84, 112].map((delayMs, idx) => (
                       <div
-                        className={`absolute z-10 flex items-center gap-2.5 ${
-                          hasPassage
-                            ? 'bottom-2 left-2'
-                            : hasListening
-                              ? 'bottom-2 left-8 xl:left-14'
-                              : 'bottom-4 left-10 xl:left-16'
-                        }`}
+                        key={delayMs}
+                        className="animate-orb-trail pointer-events-none absolute bottom-[12vh] z-10"
+                        style={
+                          {
+                            '--trail-delay': `${delayMs}ms`,
+                            filter: `blur(${idx + 1}px)`,
+                          } as React.CSSProperties
+                        }
                       >
-                        <div
-                          className={
-                            phase === 'ANSWER_RIGHT'
-                              ? 'animate-orb-anticipation'
-                              : 'animate-float-idle'
-                          }
-                        >
-                          <CaptureOrbSprite
-                            glowing={phase === 'ANSWER_RIGHT'}
-                            className={hasPassage ? 'h-11 w-11 xl:h-14 xl:w-14' : 'h-14 w-14 xl:h-18 xl:w-18'}
-                          />
-                        </div>
-                        <div className="text-xs font-semibold text-slate-300">
-                          <div>{phase === 'ANSWER_RIGHT' ? 'Đang lấy đà...' : 'Cầu sẵn sàng'}</div>
-                          <div className="text-sky-300">Giải đúng để thu phục!</div>
-                        </div>
+                        <div className="h-14 w-14 rounded-full bg-gradient-to-tr from-sky-400/75 via-cyan-200/70 to-amber-200/60" />
+                      </div>
+                    ))}
+                    <div className="animate-orb-throw absolute bottom-[12vh] z-20">
+                      <div className="relative">
+                        <div className="pointer-events-none absolute -inset-3 rounded-full bg-sky-400/55 blur-lg" />
+                        <CaptureOrbSprite orbTier={activeOrbTier} glowing className="h-20 w-20" />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Beats 3–6 & Fail: Centered Capture Orb on Right Monster Pedestal */}
+                {isOrbCentered && (
+                  <div
+                    key={phase}
+                    className={`origin-orb relative z-20 mb-6 ${
+                      phase === 'SHAKE_1'
+                        ? 'animate-orb-shake-left'
+                        : phase === 'SHAKE_2'
+                          ? 'animate-orb-shake-right'
+                          : phase === 'SHAKE_3'
+                            ? 'animate-orb-shake-final'
+                            : phase === 'CAPTURE_SUCCESS'
+                              ? 'animate-orb-lock-pop'
+                              : phase === 'ORB_SHATTER'
+                                ? 'animate-orb-crack'
+                                : ''
+                    }`}
+                  >
+                    <CaptureOrbSprite
+                      orbTier={activeOrbTier}
+                      glowing={
+                        phase === 'SHAKE_1' ||
+                        phase === 'SHAKE_2' ||
+                        phase === 'SHAKE_3' ||
+                        phase === 'ABSORB_ZOOM'
+                      }
+                      locked={phase === 'CAPTURE_SUCCESS'}
+                      cracked={phase === 'ORB_SHATTER'}
+                      className="h-24 w-24 xl:h-28 xl:w-28"
+                    />
+                    {(phase === 'SHAKE_1' || phase === 'SHAKE_2' || phase === 'SHAKE_3') && (
+                      <div className="mt-2 flex items-center justify-center gap-2">
+                        {[1, 2, 3].map((step) => {
+                          const active =
+                            (phase === 'SHAKE_1' && step === 1) ||
+                            (phase === 'SHAKE_2' && step <= 2) ||
+                            phase === 'SHAKE_3';
+                          return (
+                            <span
+                              key={step}
+                              className={`h-2.5 w-2.5 rounded-full transition-all duration-200 ${
+                                active
+                                  ? 'bg-amber-300 shadow-[0_0_12px_#fde047] scale-125'
+                                  : 'bg-slate-700'
+                              }`}
+                            />
+                          );
+                        })}
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            </div>
 
-                  {/* Beat 2: Parabolic Flying Capture Orb + 4 Motion-Trail Afterimages */}
-                  {phase === 'THROW_ARC' && (
-                    <>
-                      {[28, 56, 84, 112].map((delayMs, idx) => (
-                        <div
-                          key={delayMs}
-                          className="animate-orb-trail pointer-events-none absolute z-10"
-                          style={
-                            {
-                              '--trail-delay': `${delayMs}ms`,
-                              filter: `blur(${idx + 1}px)`,
-                            } as React.CSSProperties
-                          }
-                        >
-                          <div className="h-14 w-14 rounded-full bg-gradient-to-tr from-sky-400/75 via-cyan-200/70 to-amber-200/60" />
-                        </div>
-                      ))}
-                      <div className="animate-orb-throw absolute z-20">
-                        <div className="relative">
-                          <div className="pointer-events-none absolute -inset-3 rounded-full bg-sky-400/55 blur-lg" />
-                          <CaptureOrbSprite glowing className="h-20 w-20" />
-                        </div>
-                      </div>
-                    </>
-                  )}
+            {/* LISTENING PLAYER BAR (Docked cleanly at bottom of Arena when Listening without Passage) */}
+            {hasListening && !hasPassage && (
+              <div className="relative z-20 px-3.5 pb-2 shrink-0">
+                <ListeningPlayerBar
+                  playback={listeningState}
+                  hasTranscript={hasTranscript}
+                  transcriptOpen={transcriptOpen}
+                  groupPosition={groupMeta.position}
+                  groupTotal={groupMeta.total}
+                  onTogglePlay={() => listeningAudioService.togglePlay()}
+                  onRestart={() => listeningAudioService.restart()}
+                  onSeek={(sec) => listeningAudioService.seek(sec)}
+                  onChangeRate={(r) => listeningAudioService.setRate(r)}
+                  onToggleTranscript={handleToggleTranscript}
+                />
+              </div>
+            )}
 
-                  {/* Beats 3–6 & Fail: Centered Capture Orb (Solid Drawing: transform-origin bottom center) */}
-                  {isOrbCentered && (
-                    <div
-                      key={phase}
-                      className={`origin-orb relative z-20 ${
-                        phase === 'SHAKE_1'
-                          ? 'animate-orb-shake-left'
-                          : phase === 'SHAKE_2'
-                            ? 'animate-orb-shake-right'
-                            : phase === 'SHAKE_3'
-                              ? 'animate-orb-shake-final'
-                              : phase === 'CAPTURE_SUCCESS'
-                                ? 'animate-orb-lock-pop'
-                                : phase === 'ORB_SHATTER'
-                                  ? 'animate-orb-crack'
-                                  : ''
-                      }`}
-                    >
-                      <CaptureOrbSprite
-                        glowing={
-                          phase === 'SHAKE_1' ||
-                          phase === 'SHAKE_2' ||
-                          phase === 'SHAKE_3' ||
-                          phase === 'ABSORB_ZOOM'
-                        }
-                        locked={phase === 'CAPTURE_SUCCESS'}
-                        cracked={phase === 'ORB_SHATTER'}
-                        className="h-24 w-24 xl:h-28 xl:w-28"
-                      />
-                      {(phase === 'SHAKE_1' || phase === 'SHAKE_2' || phase === 'SHAKE_3') && (
-                        <div className="mt-2 flex items-center justify-center gap-2">
-                          {[1, 2, 3].map((step) => {
-                            const active =
-                              (phase === 'SHAKE_1' && step === 1) ||
-                              (phase === 'SHAKE_2' && step <= 2) ||
-                              phase === 'SHAKE_3';
-                            return (
-                              <span
-                                key={step}
-                                className={`h-2.5 w-2.5 rounded-full transition-all duration-200 ${
-                                  active
-                                    ? 'bg-amber-300 shadow-[0_0_12px_#fde047] scale-125'
-                                    : 'bg-slate-700'
-                                }`}
-                              />
-                            );
-                          })}
-                        </div>
+            {/* Beat 6: CAPTURE SUCCESS BANNER */}
+            {phase === 'CAPTURE_SUCCESS' && (
+              <div className="animate-victory-banner absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
+                <div className="jrpg-panel-gold clip-angled flex items-center justify-between gap-6 border-emerald-400/90 px-7 py-3.5 shadow-[0_0_45px_rgba(16,185,129,0.5)] max-w-3xl w-full">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 text-emerald-300 font-display text-xs xl:text-sm font-black tracking-widest">
+                      <Sparkles className="h-4 w-4" />
+                      <span>THU PHỤC THÀNH CÔNG!</span>
+                      {lastReward.isNew && mode === 'solo' && (
+                        <span className="text-amber-300">· TINH LINH MỚI</span>
                       )}
                     </div>
-                  )}
-                </div>
-              </div>
-
-              {/* LISTENING PLAYER BAR (Docked cleanly at bottom of Stage when Listening without Passage) */}
-              {hasListening && !hasPassage && (
-                <div className="relative z-20 px-3.5 pb-2.5 shrink-0">
-                  <ListeningPlayerBar
-                    playback={listeningState}
-                    hasTranscript={hasTranscript}
-                    transcriptOpen={transcriptOpen}
-                    groupPosition={groupMeta.position}
-                    groupTotal={groupMeta.total}
-                    onTogglePlay={() => listeningAudioService.togglePlay()}
-                    onRestart={() => listeningAudioService.restart()}
-                    onSeek={(sec) => listeningAudioService.seek(sec)}
-                    onChangeRate={(r) => listeningAudioService.setRate(r)}
-                    onToggleTranscript={handleToggleTranscript}
-                  />
-                </div>
-              )}
-
-              {/* Beat 6: CAPTURE SUCCESS BANNER (Joy & Delight Overshoot Bounce) */}
-              {phase === 'CAPTURE_SUCCESS' && (
-                <div className="animate-victory-banner absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
-                  <div className="anime-glass clip-angled flex items-center justify-between gap-8 border-emerald-400/80 px-7 py-3.5 shadow-[0_0_45px_rgba(16,185,129,0.5)] max-w-3xl w-full">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 text-emerald-300 font-display text-xs xl:text-sm font-black tracking-widest">
-                        <Sparkles className="h-4 w-4" />
-                        <span>THU PHỤC THÀNH CÔNG!</span>
-                        {lastReward.isNew && mode === 'solo' && (
-                          <span className="text-amber-300">· TINH LINH MỚI</span>
-                        )}
-                      </div>
-                      <div className="text-lg xl:text-2xl font-black text-white">
-                        Đã thu phục {monster.name}
-                      </div>
-                      <div className="flex items-center gap-3 text-sm font-bold text-slate-200 tabular-nums">
-                        {mode === 'solo' ? (
-                          <>
-                            <span className="text-amber-300">+{lastReward.gold} Vàng</span>
-                            <span aria-hidden="true" className="text-slate-500">·</span>
-                            <span className="text-sky-300">+{monster.scoreReward} EXP</span>
-                          </>
-                        ) : (
-                          <span className="text-amber-300">+{lastReward.score} Điểm cho đội</span>
-                        )}
-                      </div>
+                    <div className="text-lg xl:text-2xl font-black text-white">
+                      Đã thu phục {monster.name}
                     </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs xl:text-sm font-bold text-slate-200 tabular-nums">
+                      {mode === 'solo' ? (
+                        <>
+                          <span className="text-amber-300">+{lastReward.gold} Vàng</span>
+                          <span aria-hidden="true" className="text-slate-500">·</span>
+                          <span className="text-sky-300">+{lastReward.score} Điểm</span>
+                        </>
+                      ) : (
+                        <span className="flex items-center gap-2 text-amber-300">
+                          {partyMatch && (
+                            <TeamMascotArtwork
+                              mascotId={partyMatch.teams[partyMatch.activeTeamIndex].mascotId}
+                              active
+                              className="h-6 w-6"
+                            />
+                          )}
+                          <span>
+                            +{lastReward.score} Điểm cho{' '}
+                            {partyMatch
+                              ? partyMatch.teams[partyMatch.activeTeamIndex].name
+                              : 'đội'}
+                          </span>
+                        </span>
+                      )}
+                      {lastReward.breakdown && lastReward.breakdown.chips.length > 0 && (
+                        <span className="text-[11px] text-slate-300">
+                          ({lastReward.breakdown.chips.map((c) => c.label).join(' • ')})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        setExplainOpenedFromCapture(true);
+                        setPhase('EXPLAIN');
+                      }}
+                      className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-sky-400/70 px-4 py-2.5 text-sm xl:text-base font-extrabold text-sky-200 whitespace-nowrap cursor-pointer"
+                      style={{ '--cta-ledge': '#0f172a' } as React.CSSProperties}
+                    >
+                      <BookOpen className="h-4 w-4 text-sky-300" />
+                      <span>Giải Thích</span>
+                    </button>
 
                     <button
                       type="button"
                       onClick={handleConfirmContinue}
-                      className="tv-focusable clip-angled-sm bg-emerald-400 hover:bg-emerald-300 px-6 py-3 text-base xl:text-lg font-black text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-emerald-400 hover:bg-emerald-300 px-6 py-2.5 text-base xl:text-lg font-black text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
+                      style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
                     >
-                      Tiếp Tục [Enter]
+                      {mode === 'party' && partyMatch?.suddenDeathWinnerId
+                        ? 'Xem Bục Vinh Quang ➔'
+                        : 'Câu Tiếp Theo ➔ (Enter)'}
                     </button>
                   </div>
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* EXPLANATION CARD OVERLAY (Supports Teacher Pause Mode!) */}
-              {phase === 'EXPLAIN' && (
-                <div className="animate-banner-in absolute inset-0 z-30 flex items-center justify-center bg-slate-950/72 px-6">
-                  <div className="anime-glass clip-angled max-w-3xl w-full border-rose-400/70 p-5 xl:p-6 space-y-3.5 shadow-2xl">
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2 text-rose-300 font-display text-base xl:text-lg font-black">
-                        <XCircle className="h-5 w-5 shrink-0" />
-                        <span>
-                          {wasTimeout ? 'HẾT THỜI GIAN!' : 'CHƯA CHÍNH XÁC!'}
-                          {stasisTriggeredNotice
-                            ? ' · Lưới Giữ Chân đã giữ Tinh Linh ở lại!'
-                            : ` · ${monster.name} đã thoát đi`}
-                        </span>
-                      </div>
-
-                      {save.teaching.teacherPauseMode ? (
-                        <span className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300 shrink-0">
-                          <PauseCircle className="h-4 w-4" />
-                          <span>CHẾ ĐỘ GIÁO VIÊN · TẠM DỪNG GIẢNG BÀI</span>
-                        </span>
-                      ) : (
-                        <span className="font-display text-sm font-bold text-slate-300 tabular-nums shrink-0">
-                          Tự chuyển sau {explainCountdown}s
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl bg-emerald-950/60 border border-emerald-400/55 px-4 py-3">
-                      <div className="text-xs font-bold tracking-wider text-emerald-300">
-                        ĐÁP ÁN ĐÚNG
-                      </div>
-                      <div className="text-lg xl:text-xl font-extrabold text-white mt-0.5 leading-snug">
-                        {OPTION_LETTERS[question.correctIndex]}. {options[question.correctIndex]}
-                      </div>
-                    </div>
-
-                    <p className="text-base xl:text-lg leading-relaxed text-slate-100">
-                      {question.explanation}
-                    </p>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleReadQuestion}
-                          className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3.5 py-2 text-sm font-bold text-sky-300 cursor-pointer whitespace-nowrap"
-                        >
-                          <Volume2 className="h-4 w-4" />
-                          <span>{hasListening ? 'Nghe lại băng [R]' : 'Nghe lại câu hỏi [R]'}</span>
-                        </button>
-
-                        {hasTranscript && (
-                          <button
-                            type="button"
-                            onClick={handleToggleTranscript}
-                            className="flex items-center gap-1.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-500 hover:text-slate-950 border border-emerald-400/60 px-3.5 py-2 text-sm font-bold text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            <FileText className="h-4 w-4" />
-                            <span>Xem Transcript [T]</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleConfirmContinue}
-                        className="tv-focusable clip-angled-sm bg-sky-400 hover:bg-sky-300 px-7 py-3 text-base xl:text-lg font-black text-slate-950 whitespace-nowrap cursor-pointer"
-                      >
-                        {stasisTriggeredNotice ? 'Trả Lời Câu Mới [Space / Enter]' : 'Tiếp Tục [Space / Enter]'}
-                      </button>
-                    </div>
+            {/* OUT OF ORBS / HEARTS MODAL */}
+            {phase === 'OUT_OF_RESOURCES' && (
+              <div className="animate-banner-in absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 px-6">
+                <div className="jrpg-panel-gold clip-angled max-w-xl w-full p-7 text-center space-y-5">
+                  <h2 className="font-display text-2xl xl:text-3xl font-black text-amber-300">
+                    Đã Hết Cầu Thu Phục Hoặc Tim!
+                  </h2>
+                  <p className="text-base text-slate-200 leading-relaxed">
+                    Bạn có thể ghé <strong>Cửa Hàng</strong> mua thêm Cầu Thu Phục bằng Vàng, hoặc quay lại <strong>Bản Đồ Săn Thú</strong> để tự động nạp lại 5 Cầu & hồi đầy Tim miễn phí!
+                  </p>
+                  <div className="flex items-center justify-center gap-4 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onGoToShop();
+                      }}
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-amber-400 hover:bg-amber-300 px-6 py-3 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
+                      style={{ '--cta-ledge': '#b45309' } as React.CSSProperties}
+                    >
+                      Đến Cửa Hàng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRestartFromFirstQuestion}
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-emerald-400 hover:bg-emerald-300 px-6 py-3 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
+                      style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
+                    >
+                      Chơi Lại Từ Câu 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onGoToWorldMap();
+                      }}
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-sky-500 hover:bg-sky-400 px-6 py-3 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
+                      style={{ '--cta-ledge': '#0369a1' } as React.CSSProperties}
+                    >
+                      Về Bản Đồ (Nạp 5 Cầu)
+                    </button>
                   </div>
                 </div>
-              )}
-
-              {/* OUT OF ORBS / HEARTS MODAL */}
-              {phase === 'OUT_OF_RESOURCES' && (
-                <div className="animate-banner-in absolute inset-0 z-30 flex items-center justify-center bg-slate-950/80 px-6">
-                  <div className="anime-glass clip-angled max-w-xl w-full border-amber-400/70 p-7 text-center space-y-5">
-                    <h2 className="font-display text-2xl xl:text-3xl font-black text-amber-300">
-                      Đã Hết Cầu Thu Phục Hoặc Tim!
-                    </h2>
-                    <p className="text-base text-slate-200 leading-relaxed">
-                      Bạn có thể ghé <strong>Cửa Hàng</strong> mua thêm Cầu Thu Phục bằng Vàng, hoặc quay lại <strong>Bản Đồ Săn Thú</strong> để tự động nạp lại 5 Cầu & hồi đầy Tim miễn phí!
-                    </p>
-                    <div className="flex items-center justify-center gap-4 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          audioEngine.playSfx('click');
-                          onGoToShop();
-                        }}
-                        className="tv-focusable clip-angled-sm bg-amber-400 hover:bg-amber-300 px-6 py-3.5 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
-                      >
-                        Đến Cửa Hàng
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleRestartFromFirstQuestion}
-                        className="tv-focusable clip-angled-sm bg-emerald-400 hover:bg-emerald-300 px-6 py-3.5 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
-                      >
-                        Chơi Lại Từ Câu 1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          audioEngine.playSfx('click');
-                          onGoToWorldMap();
-                        }}
-                        className="tv-focusable clip-angled-sm bg-sky-500 hover:bg-sky-400 px-6 py-3.5 text-base font-black text-slate-950 whitespace-nowrap cursor-pointer"
-                      >
-                        Về Bản Đồ (Nạp 5 Cầu)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* ==================== BOTTOM JRPG QUESTION PANEL (42% HEIGHT) ==================== */}
-          <div className="flex-[42] min-h-0 anime-glass clip-angled flex flex-col justify-between gap-2 p-3.5 xl:p-4">
-            {/* Compact Top Metadata Strip: [Tên Bài Kiểm Tra] • [Nhãn dạng bài section] • [Câu X / Tổng số câu] + Chơi lại + Nút Loa [R] */}
-            <div className="flex items-center justify-between gap-3 border-b border-slate-700/60 pb-1.5">
+          {/* ==================== TIER 3: CLEAN JRPG QUESTION & 3D ANSWERS PANEL (~42% HEIGHT) ==================== */}
+          <div
+            className={`jrpg-panel-gold clip-angled shrink-0 max-h-[54vh] flex flex-col gap-2.5 p-3.5 xl:p-4 transition-colors ${
+              phase === 'ANSWER_WRONG'
+                ? 'animate-question-wobble !border-rose-500 shadow-[0_0_40px_rgba(244,63,94,0.65)]'
+                : ''
+            }`}
+          >
+            {/* Clean Top Question Header Strip */}
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-700/70 pb-1.5">
               <div className="flex items-center gap-2 text-xs xl:text-sm font-bold min-w-0">
-                <span className="text-sky-300 shrink-0">{question.className}</span>
-                <span aria-hidden="true" className="text-slate-500">·</span>
-                <span className="text-white truncate">{question.testName}</span>
-                <span aria-hidden="true" className="text-slate-500">•</span>
                 <span className="text-amber-300 shrink-0">{question.section}</span>
-                <span aria-hidden="true" className="text-slate-500">•</span>
+                <span aria-hidden="true" className="text-slate-500">·</span>
                 <span className="font-display text-emerald-300 tabular-nums shrink-0">
                   Câu {questionIndexDisplay} / {totalQuestionsInTest}
+                </span>
+                <span aria-hidden="true" className="text-slate-500 hidden xl:inline">·</span>
+                <span className="hidden xl:inline text-slate-400 text-xs whitespace-nowrap">
+                  Phím A/B/C/D chọn đáp án · 1–6 dùng vật phẩm
                 </span>
               </div>
 
@@ -1584,43 +2598,93 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
                 <button
                   type="button"
+                  onClick={handleQuickToggleAutoRead}
+                  aria-pressed={save.teaching.ttsAutoRead}
+                  title={
+                    save.teaching.ttsAutoRead
+                      ? 'Đang BẬT tự động đọc câu hỏi & tự phát file Nghe — bấm để tắt nhanh'
+                      : 'Đang TẮT tự động đọc câu hỏi — bấm để bật lại ngay'
+                  }
+                  className={`tv-focusable flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs xl:text-sm font-extrabold transition-all shrink-0 cursor-pointer whitespace-nowrap ${
+                    save.teaching.ttsAutoRead
+                      ? 'bg-emerald-500/20 border-emerald-400/80 text-emerald-200 hover:bg-emerald-400 hover:text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
+                      : 'bg-slate-900/90 border-slate-600/80 text-slate-400 hover:border-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {save.teaching.ttsAutoRead ? (
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-300" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  )}
+                  <span>Tự đọc: {save.teaching.ttsAutoRead ? 'BẬT' : 'TẮT'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleReadQuestion}
-                  title="Đọc phát âm Tiếng Anh (Phím R)"
+                  title="Đọc phát âm Tiếng Anh / Phát băng nghe (Phím R)"
                   className={`tv-focusable flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs xl:text-sm font-bold transition-all shrink-0 cursor-pointer ${
-                    isSpeaking
+                    isSpeaking || isListeningPlaying
                       ? 'bg-sky-400 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.8)]'
                       : 'bg-slate-900/90 border-sky-400/50 text-sky-300 hover:bg-slate-800'
                   }`}
                 >
-                  <Volume2 className={`h-4 w-4 ${isSpeaking ? 'animate-pulse' : ''}`} />
-                  <span>Phát âm</span>
-                  <span className="font-display text-[11px] opacity-80">[R]</span>
+                  <Volume2 className={`h-4 w-4 ${isSpeaking || isListeningPlaying ? 'animate-pulse' : ''}`} />
+                  <span>{isSpeaking ? 'Đang đọc [R]' : 'Phát âm [R]'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Smart Formatted English Question Prompt (Stagger Step 0: Slides up first) */}
-            <div
-              key={`q-${questionAnimKey}`}
-              className="animate-question-in flex items-center gap-3 min-h-[54px] py-0.5"
-            >
-              {question.imageUrl && (
-                <img
-                  src={driveAssetStore.resolveQuestionImageUrl(question.imageUrl)}
-                  alt="Minh họa câu hỏi"
-                  referrerPolicy="no-referrer"
-                  className="h-14 w-20 rounded-lg object-cover border border-slate-600 shrink-0"
-                />
+            {/* Scroll-Safe Question + 4 Tactile 3D Shape-Coded Answer Buttons */}
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5">
+              {/* Hint Lens Active Banner */}
+              {hintLensActive && (
+                <div className="shrink-0 flex items-center gap-2 rounded-lg bg-amber-400/15 border border-amber-300/60 px-3 py-1 text-xs xl:text-sm font-bold text-amber-200">
+                  <Sparkles className="h-4 w-4 text-amber-300 shrink-0" />
+                  <span>
+                    Lăng Kính Gợi Ý:{' '}
+                    {(() => {
+                      const clues = extractGrammarClues(question.question);
+                      return clues.length > 0
+                        ? `Chú ý từ khóa dấu hiệu đã tô vàng (${clues.join(', ')})!`
+                        : 'Đọc kỹ thì của động từ, chủ ngữ và cấu trúc liền trước chỗ trống!';
+                    })()}
+                  </span>
+                </div>
               )}
-              <div className="min-w-0 flex-1">
-                <FormattedQuestion text={question.question} />
-              </div>
-            </div>
 
-            {/* 2x2 Answers Grid (Left 9 cols, 45ms Staggered Entrance + Tactile Squash + Wrong Head-Shake) */}
-            <div className="grid flex-1 grid-cols-12 gap-2.5 min-h-0">
-              <div className="col-span-9 grid grid-cols-2 grid-rows-2 gap-2 min-h-0">
+              {/* Formatted English Question Prompt (Zero Clipping) */}
+              <div
+                key={`q-${questionAnimKey}`}
+                className="animate-question-in shrink-0 flex items-start gap-3 py-0.5"
+              >
+                {question.imageUrl && (
+                  <img
+                    src={driveAssetStore.resolveQuestionImageUrl(question.imageUrl)}
+                    alt="Minh họa câu hỏi"
+                    referrerPolicy="no-referrer"
+                    className="h-14 w-20 rounded-lg object-cover border border-slate-600 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 whitespace-normal break-words">
+                  <FormattedQuestion
+                    text={question.question}
+                    sizeClassName={smartQuestionFontClass}
+                    highlightKeywords={hintLensActive}
+                  />
+                </div>
+              </div>
+
+              {/* 4 Tactile 3D Color-Coded Shape Buttons (2x2 for < 42 chars | 1-col Full-Width for >= 42 chars) */}
+              <div
+                className={`w-full grid ${
+                  isSingleColumnAnswers
+                    ? 'grid-cols-1 gap-2'
+                    : 'grid-cols-2 gap-3 xl:gap-3.5'
+                }`}
+              >
                 {options.map((opt, idx) => {
+                  const palette = OPTION_3D_STYLES[idx];
                   const isEliminated = eliminatedIndices.includes(idx);
                   const isSelected = selectedIndex === idx;
                   const isRightReveal =
@@ -1635,17 +2699,25 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     isSelected &&
                     idx !== question.correctIndex;
 
-                  let stateStyle =
-                    'bg-slate-900/85 border-slate-700/70 text-slate-100 hover:bg-slate-800/95 hover:border-sky-400 hover:shadow-[0_6px_22px_rgba(56,189,248,0.28)]';
+                  let buttonVisualClass: string = palette.bgClass;
+                  let ledgeColor: string = palette.ledge;
+                  let glowColor: string = palette.glow;
 
                   if (isEliminated) {
-                    stateStyle = 'bg-slate-950/50 border-slate-800 text-slate-600 line-through opacity-40 cursor-not-allowed';
+                    buttonVisualClass =
+                      'bg-slate-900/70 border-slate-700/70 text-slate-500 line-through opacity-35 cursor-not-allowed';
+                    ledgeColor = '#0f172a';
+                    glowColor = 'transparent';
                   } else if (isRightReveal) {
-                    stateStyle =
-                      'bg-emerald-500/30 border-emerald-300 text-white shadow-[0_0_28px_rgba(16,185,129,0.72)] scale-[1.02]';
+                    buttonVisualClass =
+                      'bg-gradient-to-b from-emerald-400 to-emerald-600 border-white text-slate-950 ring-2 ring-emerald-200 scale-[1.015]';
+                    ledgeColor = '#065F46';
+                    glowColor = 'rgba(52, 211, 153, 0.85)';
                   } else if (isWrongReveal) {
-                    stateStyle =
-                      'animate-answer-headshake bg-rose-500/30 border-rose-400 text-white shadow-[0_0_26px_rgba(244,63,94,0.65)]';
+                    buttonVisualClass =
+                      'animate-answer-headshake bg-gradient-to-b from-rose-600 to-rose-800 border-rose-200 text-white ring-2 ring-rose-300';
+                    ledgeColor = '#881337';
+                    glowColor = 'rgba(244, 63, 94, 0.8)';
                   }
 
                   return (
@@ -1658,100 +2730,206 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       onMouseLeave={() => setHoveredOptionIdx(null)}
                       style={
                         {
-                          '--stagger-delay': `${(idx + 1) * 45}ms`,
+                          '--stagger-delay': `${idx * 45}ms`,
+                          '--btn-ledge': ledgeColor,
+                          '--btn-glow': glowColor,
                         } as React.CSSProperties
                       }
-                      className={`tv-focusable btn-juice ${
+                      className={`tv-focusable btn-3d-answer ${
                         !isWrongReveal ? 'animate-option-stagger' : ''
-                      } clip-angled-sm flex items-center justify-between gap-2.5 border px-3.5 py-2 text-left cursor-pointer min-h-0 ${stateStyle}`}
+                      } rounded-xl border-2 h-auto min-h-[54px] flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer ${buttonVisualClass}`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
-                          className={`juice-badge font-display flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-black ${
-                            isRightReveal
-                              ? 'bg-emerald-400 text-slate-950'
-                              : isWrongReveal
-                                ? 'bg-rose-500 text-white'
-                                : 'bg-slate-800 text-sky-300 border border-slate-600'
+                          className={`font-display flex h-10 min-w-[54px] shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-base xl:text-lg font-black shadow-inner ${
+                            isEliminated
+                              ? 'bg-slate-800 text-slate-500 border border-slate-700'
+                              : isRightReveal
+                                ? 'bg-slate-950 text-emerald-300 border border-emerald-200'
+                                : palette.badgeClass
                           }`}
                         >
-                          {OPTION_LETTERS[idx]}
+                          <span aria-hidden="true" className="text-sm leading-none">
+                            {palette.shape}
+                          </span>
+                          <span>{palette.letter}</span>
                         </span>
-                        <span className={`font-bold line-clamp-2 ${optionFontClass}`}>
+
+                        <span
+                          className={`font-bold whitespace-normal break-words min-w-0 flex-1 drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)] ${smartOptionFontClass}`}
+                        >
                           {opt}
                         </span>
                       </div>
-                      <span className="flex items-center gap-1 shrink-0">
-                        {isRightReveal && <CheckCircle2 className="h-5 w-5 text-emerald-300" />}
-                        {isWrongReveal && <XCircle className="h-5 w-5 text-rose-300" />}
-                        <span className="juice-badge font-display text-xs font-bold text-slate-400">
-                          [{idx + 1}]
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
 
-              {/* 3 Support Items Column [Q] [W] [E] */}
-              <div className="col-span-3 flex flex-col justify-between gap-1.5 min-h-0">
-                {(
-                  [
-                    {
-                      id: 'fifty_fifty',
-                      key: 'Q',
-                      label: 'Cầu 50/50',
-                      count: save.inventory.fifty_fifty,
-                      used: eliminatedIndices.length > 0,
-                      accent: 'hover:border-amber-400',
-                    },
-                    {
-                      id: 'time_crystal',
-                      key: 'W',
-                      label: 'Tinh Thể +10s',
-                      count: save.inventory.time_crystal,
-                      used: isUnlimitedTime,
-                      accent: 'hover:border-cyan-400',
-                    },
-                    {
-                      id: 'stasis_net',
-                      key: 'E',
-                      label: 'Lưới Giữ Chân',
-                      count: save.inventory.stasis_net,
-                      used: stasisActive,
-                      accent: 'hover:border-emerald-400',
-                    },
-                  ] as const
-                ).map((item) => {
-                  const available = mode === 'party' ? !item.used : item.count > 0 && !item.used;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={phase !== 'QUESTION' || !available}
-                      onClick={() => handleUseItem(item.id)}
-                      className={`tv-focusable btn-juice clip-angled-sm flex flex-1 items-center justify-between gap-2 border px-3 py-1 text-left cursor-pointer ${
-                        available && phase === 'QUESTION'
-                          ? `bg-slate-900/90 border-slate-700/80 text-slate-100 ${item.accent}`
-                          : 'bg-slate-950/60 border-slate-800 text-slate-500 opacity-55 cursor-not-allowed'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <ItemSprite itemId={item.id} className="juice-badge h-6 w-6 shrink-0" />
-                        <span className="text-xs xl:text-sm font-bold truncate">{item.label}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0 font-display text-xs font-extrabold tabular-nums">
-                        <span className="text-amber-300">
-                          {mode === 'party' ? (item.used ? 'ĐÃ DÙNG' : 'SẴN') : `×${item.count}`}
-                        </span>
-                        <span className="juice-badge text-slate-400">[{item.key}]</span>
-                      </div>
+                      <span className="flex items-center gap-1 shrink-0">
+                        {isRightReveal && <CheckCircle2 className="h-6 w-6 text-slate-950" />}
+                        {isWrongReveal && <XCircle className="h-6 w-6 text-rose-100" />}
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </div>
           </div>
+
+          {/* ==================== EXPLANATION SPOTLIGHT MODAL (88vw, max-w-[1280px]) ==================== */}
+          {phase === 'EXPLAIN' && (() => {
+            const explanationText =
+              question.explanation?.trim() ||
+              'Hãy ghi nhớ cấu trúc ngữ pháp của đáp án đúng để làm thật nhanh ở lượt sau nhé!';
+            const wrongSelectedText =
+              !explainOpenedFromCapture &&
+              selectedIndex !== null &&
+              selectedIndex !== question.correctIndex
+                ? `${OPTION_LETTERS[selectedIndex]}. ${options[selectedIndex]}`
+                : null;
+            const activePartyTeamName =
+              mode === 'party' && partyMatch
+                ? partyMatch.teams[partyMatch.activeTeamIndex].name
+                : null;
+
+            return (
+              <div className="animate-banner-in absolute inset-0 z-40 flex items-center justify-center bg-slate-950/85 px-6 py-4 backdrop-blur-md">
+                <div
+                  className={`jrpg-panel-gold clip-angled w-[88vw] max-w-[1280px] max-h-[88vh] overflow-y-auto p-6 xl:p-8 space-y-5 ${
+                    explainOpenedFromCapture
+                      ? '!border-emerald-400/90 shadow-[0_0_60px_rgba(16,185,129,0.38)]'
+                      : '!border-rose-400/85 shadow-[0_0_60px_rgba(244,63,94,0.35)]'
+                  }`}
+                >
+                  {/* Top Spotlight Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/80 pb-3.5">
+                    <div
+                      className={`flex items-center gap-3 font-display text-xl xl:text-[26px] font-black ${
+                        explainOpenedFromCapture ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {explainOpenedFromCapture ? (
+                        <CheckCircle2 className="h-8 w-8 shrink-0" />
+                      ) : (
+                        <XCircle className="h-8 w-8 shrink-0" />
+                      )}
+                      <span className="whitespace-normal break-words">
+                        {explainOpenedFromCapture
+                          ? 'CHÍNH XÁC TUYỆT ĐỐI — ÔN NHANH NGỮ PHÁP'
+                          : wasTimeout
+                            ? 'HẾT THỜI GIAN — BẢNG GIẢI THÍCH NGỮ PHÁP'
+                            : 'CHƯA CHÍNH XÁC — BẢNG GIẢI THÍCH NGỮ PHÁP'}
+                        {activePartyTeamName ? ` · ${activePartyTeamName}` : ''}
+                      </span>
+                    </div>
+
+                    {save.teaching.teacherPauseMode || explainOpenedFromCapture ? (
+                      <span className="flex items-center gap-1.5 rounded-lg bg-amber-400/15 border border-amber-400/55 px-3.5 py-1.5 text-xs xl:text-sm font-extrabold text-amber-300 shrink-0">
+                        <PauseCircle className="h-4 w-4" />
+                        <span>TẠM DỪNG GIẢNG BÀI</span>
+                      </span>
+                    ) : (
+                      <span className="font-display text-sm xl:text-base font-bold text-slate-300 tabular-nums shrink-0">
+                        Tự chuyển sau {explainCountdown}s
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 1. Completed Original Sentence with Emerald #34D399 Correct Fill */}
+                  <div className="rounded-xl bg-slate-900/92 border border-slate-700/85 px-6 py-4 space-y-2">
+                    <div className="text-xs xl:text-sm font-extrabold uppercase tracking-wider text-sky-300">
+                      1. CÂU GỐC HOÀN CHỈNH · {question.section}
+                    </div>
+                    <div className="whitespace-normal break-words">
+                      <FormattedQuestion
+                        text={question.question}
+                        filledAnswer={options[question.correctIndex]}
+                        sizeClassName="text-[22px] xl:text-[26px] leading-[1.5]"
+                        highlightKeywords
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Verbatim Correct Answer (26px bold) + Direct Wrong Answer Comparison */}
+                  <div className="rounded-xl bg-emerald-950/80 border-2 border-[#34D399]/85 px-6 py-4 space-y-2 shadow-[0_0_26px_rgba(52,211,153,0.22)]">
+                    <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-[#34D399]">
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>2. ĐÁP ÁN ĐÚNG NGUYÊN VĂN</span>
+                    </div>
+                    <div className="text-[24px] xl:text-[26px] font-black text-white leading-snug whitespace-normal break-words">
+                      {OPTION_LETTERS[question.correctIndex]}. {options[question.correctIndex]}
+                    </div>
+                    {wrongSelectedText && (
+                      <div className="pt-1.5 border-t border-emerald-500/30 text-base xl:text-lg font-bold text-rose-300/90 line-through whitespace-normal break-words">
+                        Đáp án vừa chọn: {wrongSelectedText}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3. Vietnamese Grammar Explanation / Translation / Formula (22px-24px, line-height 1.6, framed keywords) */}
+                  <div className="rounded-xl bg-slate-900/90 border border-amber-400/55 px-6 py-4 space-y-2">
+                    <div className="text-xs xl:text-sm font-black uppercase tracking-wider text-amber-300">
+                      3. GIẢI THÍCH TIẾNG VIỆT · DỊCH NGHĨA &amp; CÔNG THỨC NGỮ PHÁP
+                    </div>
+                    <FormattedExplanation
+                      text={explanationText}
+                      className="text-[22px] xl:text-[24px] leading-[1.6]"
+                    />
+                  </div>
+
+                  {/* 4. Bottom Action Bar with Tactile 3D Next Question CTA */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleReadCorrectSentence}
+                        className={`tv-focusable btn-3d-cta flex items-center gap-2 rounded-xl border-2 px-5 py-3 text-base xl:text-lg font-extrabold cursor-pointer whitespace-nowrap ${
+                          isSpeaking
+                            ? 'bg-sky-400 border-sky-200 text-slate-950'
+                            : 'bg-slate-800 hover:bg-slate-700 border-sky-400/70 text-sky-100'
+                        }`}
+                        style={{ '--cta-ledge': '#0f172a' } as React.CSSProperties}
+                      >
+                        <Volume2 className={`h-5 w-5 ${isSpeaking ? 'animate-pulse' : ''}`} />
+                        <span>Đọc Lại Câu Đúng [R]</span>
+                      </button>
+
+                      {hasListening && (
+                        <button
+                          type="button"
+                          onClick={() => listeningAudioService.togglePlay()}
+                          className="btn-juice flex items-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 px-4 py-3 text-sm xl:text-base font-bold text-cyan-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <Volume2 className="h-4 w-4" />
+                          <span>Nghe lại băng</span>
+                        </button>
+                      )}
+
+                      {hasTranscript && (
+                        <button
+                          type="button"
+                          onClick={handleToggleTranscript}
+                          className="btn-juice flex items-center gap-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-500 hover:text-slate-950 border border-emerald-400/60 px-4 py-3 text-sm xl:text-base font-bold text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <FileText className="h-4 w-4" />
+                          <span>Xem Transcript [T]</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleConfirmContinue}
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-300 px-8 py-3.5 text-lg xl:text-xl font-black text-slate-950 whitespace-nowrap cursor-pointer"
+                      style={{ '--cta-ledge': '#0369a1' } as React.CSSProperties}
+                    >
+                      {stasisTriggeredNotice
+                        ? 'Trả Lời Câu Mới ➔ (Space / Enter)'
+                        : 'Câu Tiếp Theo ➔ (Space / Enter)'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* FULLSCREEN READING PASSAGE OVERLAY (90% TV Screen — Tab / Esc to close) */}
           {passageZoomOpen && hasPassage && question.passage && (
             <ReadingPassageFullscreenModal
