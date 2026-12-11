@@ -20,7 +20,7 @@ import {
 import { REGIONS } from './data/regions';
 import { GameControlAction, useGameControls } from './hooks/useGameControls';
 import { audioEngine } from './services/audioEngine';
-import { driveAssetStore } from './services/driveAssetStore';
+import { driveAssetStore, useDriveAssetsVersion } from './services/driveAssetStore';
 import {
   createInitialDriveStatus,
   fetchGoogleDriveAssets,
@@ -29,6 +29,7 @@ import {
   mergeDriveQuestionsIntoBank,
   saveDriveSyncUrl,
 } from './services/googleDriveSync';
+import { imagePreloader } from './services/imagePreloader';
 import { listeningAudioService } from './services/listeningAudioService';
 import { questionDeck } from './services/questionDeck';
 import { DEFAULT_SAVE_DATA, loadSaveData, persistSaveData } from './services/saveStore';
@@ -56,6 +57,7 @@ interface AnimeToastState {
 }
 
 export default function App() {
+  const driveAssetsVersion = useDriveAssetsVersion();
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
   const [screen, setScreen] = useState<ScreenId>('title');
   const [titleFocusIndex, setTitleFocusIndex] = useState<number>(0);
@@ -268,6 +270,11 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Priority Tier 1 -> 3 Image Preloader: warms up Logo, Mascots, HUD icons, 6 Maps & IndexedDB sprites
+  useEffect(() => {
+    imagePreloader.preloadCoreUiAndMaps(driveAssetsVersion);
+  }, [driveAssetsVersion]);
 
   // Auto-fetch /assets/data/questions.csv on startup if present (merges safely without erasing user's saved classes)
   useEffect(() => {
@@ -759,16 +766,25 @@ export default function App() {
           setScreen('title');
         } else if (action === 'left') {
           audioEngine.playSfx('hover');
-          setMapFocusIndex((i) => (i % 2 === 1 ? i - 1 : i + 1));
+          setMapFocusIndex((i) => {
+            const rowStart = Math.floor(i / 3) * 3;
+            const nextCol = (i % 3 + 2) % 3;
+            return Math.min(REGIONS.length - 1, rowStart + nextCol);
+          });
         } else if (action === 'right') {
           audioEngine.playSfx('hover');
-          setMapFocusIndex((i) => (i % 2 === 0 ? i + 1 : i - 1));
+          setMapFocusIndex((i) => {
+            const rowStart = Math.floor(i / 3) * 3;
+            const nextCol = (i % 3 + 1) % 3;
+            return Math.min(REGIONS.length - 1, rowStart + nextCol);
+          });
         } else if (action === 'up' || action === 'down') {
           audioEngine.playSfx('hover');
-          setMapFocusIndex((i) => (i + 2) % 4);
+          setMapFocusIndex((i) => (i + 3) % REGIONS.length);
         } else if (action === 'confirm') {
           audioEngine.playSfx('click');
-          enterSoloRegion(REGIONS[mapFocusIndex].id);
+          const target = REGIONS[mapFocusIndex] ?? REGIONS[0];
+          enterSoloRegion(target.id);
         }
         return;
       }

@@ -36,14 +36,18 @@ export const TeamMascotArtwork: React.FC<TeamMascotArtworkProps> = ({
 }) => {
   const mascot = getTeamMascot(mascotId);
   const version = useDriveAssetsVersion();
+  const isCompactHud = /\bh-(10|12|14|16|20)\b/.test(className);
 
   const candidates = useMemo(() => {
     void version;
     const specialKey = `mascot_${mascot.id}` as SpecialAssetKey;
-    return [...driveAssetStore.getSpecialCandidates(specialKey), mascot.image];
-  }, [mascot.id, mascot.image, version]);
+    return [
+      ...driveAssetStore.getSpecialCandidates(specialKey, isCompactHud ? 'icon' : 'sprite'),
+      mascot.image,
+    ];
+  }, [isCompactHud, mascot.id, mascot.image, version]);
 
-  const { src, handleError } = useTransparentSprite(candidates, {
+  const { src, status, handleError } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
     autoTrim: true,
   });
@@ -118,19 +122,31 @@ export const TeamMascotArtwork: React.FC<TeamMascotArtworkProps> = ({
         </div>
       )}
 
-      {/* Main Mascot Visual (Drive/Local PNG or Bespoke Anime Vector SVG) */}
+      {/* Main Mascot Visual (Drive/Local PNG, Smooth Loading Aura, or Bespoke Anime Vector SVG) */}
       <div
         className={`relative z-10 h-full w-full transition-all duration-500 ${motionClass}`}
         style={filterStyle}
       >
-        {src ? (
+        {status === 'ready' && src ? (
           <img
             src={src}
             alt={mascot.name}
             referrerPolicy="no-referrer"
+            decoding="async"
             onError={handleError}
             className="h-full w-full object-contain"
           />
+        ) : status === 'loading' ? (
+          <div className="flex h-full w-full items-center justify-center">
+            <div
+              className="h-[62%] w-[62%] rounded-full border-2 border-dashed opacity-75 animate-spin"
+              style={{
+                borderColor: mascot.primaryColor,
+                boxShadow: `0 0 14px ${mascot.glowRgba}`,
+                animationDuration: '3s',
+              }}
+            />
+          </div>
         ) : (
           <MascotVectorSvg mascot={mascot} />
         )}

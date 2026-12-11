@@ -3,20 +3,36 @@ import { driveAssetStore, UiAssetKey, useDriveAssetsVersion } from '../../servic
 import { useTransparentSprite } from '../../services/transparentSpriteCache';
 import { ShopItemId } from '../../types/game';
 
-function useUiAssetSrc(uiKey: UiAssetKey) {
+function useUiAssetSrc(uiKey: UiAssetKey, size: 'icon' | 'portrait' = 'icon') {
   const version = useDriveAssetsVersion();
   const candidates = useMemo(() => {
     void version;
-    return driveAssetStore.getUiCandidates(uiKey);
-  }, [uiKey, version]);
+    return driveAssetStore.getUiCandidates(uiKey, size);
+  }, [size, uiKey, version]);
 
-  const { src, handleError } = useTransparentSprite(candidates, {
+  const { src, status, handleError } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
     autoTrim: true,
   });
 
-  return { src, onError: handleError };
+  return { src, status, onError: handleError };
 }
+
+const UiLoadingAura: React.FC<{ className?: string; color?: string }> = ({
+  className = 'w-10 h-10',
+  color = '#38bdf8',
+}) => (
+  <div className={`relative inline-flex items-center justify-center ${className}`} aria-hidden="true">
+    <div
+      className="h-[64%] w-[64%] rounded-full border-2 border-dashed opacity-70 animate-spin"
+      style={{ borderColor: color, animationDuration: '2.8s' }}
+    />
+    <div
+      className="absolute h-[26%] w-[26%] rounded-full opacity-80 animate-pulse"
+      style={{ backgroundColor: color, boxShadow: `0 0 12px ${color}` }}
+    />
+  </div>
+);
 
 interface CaptureOrbProps {
   className?: string;
@@ -39,40 +55,41 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
     void version;
     if (orbTier === 'master') {
       return [
-        ...driveAssetStore.getUiCandidates('pokeballMaster'),
-        ...driveAssetStore.getSpecialCandidates('orb_ultra'),
-        ...driveAssetStore.getUiCandidates('captureOrb'),
+        ...driveAssetStore.getUiCandidates('pokeballMaster', 'icon'),
+        ...driveAssetStore.getSpecialCandidates('orb_ultra', 'icon'),
+        ...driveAssetStore.getUiCandidates('captureOrb', 'icon'),
       ];
     }
     if (orbTier === 'great') {
       return [
-        ...driveAssetStore.getUiCandidates('pokeballGreat'),
-        ...driveAssetStore.getUiCandidates('captureOrb'),
+        ...driveAssetStore.getUiCandidates('pokeballGreat', 'icon'),
+        ...driveAssetStore.getUiCandidates('captureOrb', 'icon'),
       ];
     }
     return preferUltra
       ? [
-          ...driveAssetStore.getSpecialCandidates('orb_ultra'),
-          ...driveAssetStore.getUiCandidates('pokeballBasic'),
-          ...driveAssetStore.getUiCandidates('captureOrb'),
+          ...driveAssetStore.getSpecialCandidates('orb_ultra', 'icon'),
+          ...driveAssetStore.getUiCandidates('pokeballBasic', 'icon'),
+          ...driveAssetStore.getUiCandidates('captureOrb', 'icon'),
         ]
       : [
-          ...driveAssetStore.getUiCandidates('pokeballBasic'),
-          ...driveAssetStore.getUiCandidates('captureOrb'),
+          ...driveAssetStore.getUiCandidates('pokeballBasic', 'icon'),
+          ...driveAssetStore.getUiCandidates('captureOrb', 'icon'),
         ];
   }, [orbTier, preferUltra, version]);
 
-  const { src, handleError } = useTransparentSprite(candidates, {
+  const { src, status, handleError } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
     autoTrim: true,
   });
 
-  if (src && !cracked) {
+  if (!cracked && status === 'ready' && src) {
     return (
       <img
         src={src}
         alt={orbTier === 'master' ? 'Cầu Huyền Thoại' : orbTier === 'great' ? 'Cầu Siêu Cấp' : 'Cầu Thu Phục'}
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={handleError}
         className={`${className} object-contain ${
           locked
@@ -87,6 +104,12 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
         }`}
       />
     );
+  }
+
+  if (!cracked && status === 'loading') {
+    const auraColor =
+      locked ? '#34d399' : orbTier === 'master' ? '#c084fc' : orbTier === 'great' ? '#facc15' : '#38bdf8';
+    return <UiLoadingAura className={className} color={auraColor} />;
   }
 
   const gradId = `orbTop_${orbTier}_${locked ? 'locked' : 'std'}`;
@@ -174,18 +197,23 @@ export const CaptureOrbSprite: React.FC<CaptureOrbProps> = ({
 };
 
 export const TrainerAvatarSprite: React.FC<{ className?: string }> = ({ className = 'w-12 h-12' }) => {
-  const { src, onError } = useUiAssetSrc('trainerAvatar');
+  const { src, status, onError } = useUiAssetSrc('trainerAvatar', 'icon');
 
-  if (src) {
+  if (status === 'ready' && src) {
     return (
       <img
         src={src}
         alt="Huấn luyện viên"
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={onError}
         className={`${className} rounded-lg object-contain`}
       />
     );
+  }
+
+  if (status === 'loading') {
+    return <UiLoadingAura className={className} color="#38bdf8" />;
   }
 
   return (
@@ -221,18 +249,23 @@ export const ShopNpcPortrait: React.FC<{ mood: 'idle' | 'happy' | 'poor'; classN
   mood,
   className = 'w-56 h-72',
 }) => {
-  const { src, onError } = useUiAssetSrc('shopNpc');
+  const { src, status, onError } = useUiAssetSrc('shopNpc', 'portrait');
 
-  if (src) {
+  if (status === 'ready' && src) {
     return (
       <img
         src={src}
         alt="Chủ tiệm Tinh Linh Hana"
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={onError}
         className={`${className} object-contain`}
       />
     );
+  }
+
+  if (status === 'loading') {
+    return <UiLoadingAura className={className} color="#c084fc" />;
   }
 
   return (
@@ -310,50 +343,63 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
     switch (itemId) {
       case 'orb':
         return [
-          ...driveAssetStore.getUiCandidates('pokeballBasic'),
-          ...driveAssetStore.getUiCandidates('captureOrb'),
+          ...driveAssetStore.getUiCandidates('pokeballBasic', 'icon'),
+          ...driveAssetStore.getUiCandidates('captureOrb', 'icon'),
         ];
       case 'great_orb':
-        return driveAssetStore.getUiCandidates('pokeballGreat');
+        return driveAssetStore.getUiCandidates('pokeballGreat', 'icon');
       case 'master_orb':
         return [
-          ...driveAssetStore.getUiCandidates('pokeballMaster'),
-          ...driveAssetStore.getSpecialCandidates('orb_ultra'),
+          ...driveAssetStore.getUiCandidates('pokeballMaster', 'icon'),
+          ...driveAssetStore.getSpecialCandidates('orb_ultra', 'icon'),
         ];
       case 'fifty_fifty':
-        return driveAssetStore.getUiCandidates('itemFiftyFifty');
+        return driveAssetStore.getUiCandidates('itemFiftyFifty', 'icon');
       case 'time_crystal':
         return [
-          ...driveAssetStore.getUiCandidates('itemTimeFreeze'),
-          ...driveAssetStore.getUiCandidates('itemTimeCrystal'),
+          ...driveAssetStore.getUiCandidates('itemTimeFreeze', 'icon'),
+          ...driveAssetStore.getUiCandidates('itemTimeCrystal', 'icon'),
         ];
       case 'hint_lens':
-        return driveAssetStore.getUiCandidates('itemHintLens');
+        return driveAssetStore.getUiCandidates('itemHintLens', 'icon');
       case 'combo_shield':
-        return driveAssetStore.getUiCandidates('itemComboShield');
+        return driveAssetStore.getUiCandidates('itemComboShield', 'icon');
       case 'double_score':
-        return driveAssetStore.getUiCandidates('itemDoubleScore');
+        return driveAssetStore.getUiCandidates('itemDoubleScore', 'icon');
       case 'stasis_net':
       default:
-        return driveAssetStore.getUiCandidates('itemStasisNet');
+        return driveAssetStore.getUiCandidates('itemStasisNet', 'icon');
     }
   }, [itemId, version]);
 
-  const { src, handleError } = useTransparentSprite(candidates, {
+  const { src, status, handleError } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
     autoTrim: true,
   });
 
-  if (src) {
+  if (status === 'ready' && src) {
     return (
       <img
         src={src}
         alt={itemId}
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={handleError}
         className={`${className} object-contain`}
       />
     );
+  }
+
+  if (status === 'loading') {
+    const auraColor =
+      itemId === 'master_orb'
+        ? '#c084fc'
+        : itemId === 'great_orb' || itemId === 'fifty_fifty' || itemId === 'double_score'
+          ? '#facc15'
+          : itemId === 'combo_shield' || itemId === 'stasis_net'
+            ? '#34d399'
+            : '#38bdf8';
+    return <UiLoadingAura className={className} color={auraColor} />;
   }
 
   if (itemId === 'orb') {

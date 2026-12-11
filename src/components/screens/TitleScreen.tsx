@@ -127,9 +127,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const driveAssetsVersion = useDriveAssetsVersion();
   const logoCandidates = useMemo(() => {
     void driveAssetsVersion;
-    return driveAssetStore.getSpecialCandidates('logo_game');
+    return driveAssetStore.getSpecialCandidates('logo_game', 'banner');
   }, [driveAssetsVersion]);
-  const { src: activeLogoSrc, handleError: handleLogoError } = useTransparentSprite(logoCandidates, {
+  const {
+    src: activeLogoSrc,
+    status: logoStatus,
+    handleError: handleLogoError,
+  } = useTransparentSprite(logoCandidates, {
     removeInteriorPureWhite: true,
     autoTrim: true,
   });
@@ -219,15 +223,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
                 </div>
 
-                {activeLogoSrc ? (
+                {logoStatus === 'ready' && activeLogoSrc ? (
                   <div className="pt-0.5">
                     <img
                       src={activeLogoSrc}
                       alt="Tinh Linh Đại Chiến: Quiz Catcher"
                       referrerPolicy="no-referrer"
+                      decoding="async"
                       onError={handleLogoError}
                       className="h-24 xl:h-32 w-auto max-w-full object-contain drop-shadow-[0_8px_28px_rgba(56,189,248,0.5)]"
                     />
+                  </div>
+                ) : logoStatus === 'loading' ? (
+                  <div
+                    className="pt-0.5 h-24 xl:h-32 flex items-center"
+                    aria-label="Đang nạp logo trò chơi"
+                  >
+                    <div className="h-14 w-64 xl:w-80 rounded-2xl bg-gradient-to-r from-sky-500/15 via-cyan-300/25 to-amber-400/15 border border-sky-400/25 animate-pulse" />
                   </div>
                 ) : (
                   <div className="pt-0.5">

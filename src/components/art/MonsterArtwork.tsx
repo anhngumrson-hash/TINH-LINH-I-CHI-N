@@ -9,6 +9,7 @@ interface MonsterArtworkProps {
   silhouette?: boolean;
   className?: string;
   showAura?: boolean;
+  size?: 'thumb' | 'sprite';
 }
 
 export const MonsterArtwork: React.FC<MonsterArtworkProps> = ({
@@ -17,14 +18,20 @@ export const MonsterArtwork: React.FC<MonsterArtworkProps> = ({
   silhouette = false,
   className = 'w-64 h-64',
   showAura = true,
+  size = 'sprite',
 }) => {
   const driveAssetsVersion = useDriveAssetsVersion();
   const candidates = useMemo(() => {
     void driveAssetsVersion;
-    return driveAssetStore.getMonsterCandidates(monster.id, evolved);
-  }, [driveAssetsVersion, evolved, monster.id]);
+    return driveAssetStore.getMonsterCandidates(monster.id, evolved, size);
+  }, [driveAssetsVersion, evolved, monster.id, size]);
 
-  const { src: activeSrc, handleError } = useTransparentSprite(candidates, {
+  const {
+    src: activeSrc,
+    status,
+    isFromCache,
+    handleError,
+  } = useTransparentSprite(candidates, {
     removeInteriorPureWhite: false,
     autoTrim: true,
   });
@@ -32,7 +39,7 @@ export const MonsterArtwork: React.FC<MonsterArtworkProps> = ({
   const elMeta = ELEMENT_META[monster.element];
   const uid = `${monster.id}_${evolved ? 'evo' : 'base'}`;
 
-  if (activeSrc) {
+  if (status === 'ready' && activeSrc) {
     return (
       <div className={`relative flex items-center justify-center ${className}`}>
         {showAura && !silhouette && (
@@ -45,10 +52,11 @@ export const MonsterArtwork: React.FC<MonsterArtworkProps> = ({
           src={activeSrc}
           alt={silhouette ? 'Tinh linh chưa khám phá' : evolved ? monster.evolvedName : monster.name}
           referrerPolicy="no-referrer"
+          decoding="async"
           onError={handleError}
           className={`relative z-10 h-full w-full object-contain drop-shadow-[0_14px_24px_rgba(0,0,0,0.65)] ${
-            silhouette ? 'brightness-0 opacity-75' : ''
-          }`}
+            isFromCache ? '' : 'transition-opacity duration-200'
+          } ${silhouette ? 'brightness-0 opacity-75' : ''}`}
         />
         {silhouette && (
           <span
@@ -58,6 +66,37 @@ export const MonsterArtwork: React.FC<MonsterArtworkProps> = ({
             ?
           </span>
         )}
+      </div>
+    );
+  }
+
+  // Zero-flash smooth elemental aura while real image is downloading / reading from IndexedDB
+  if (status === 'loading') {
+    return (
+      <div
+        className={`relative flex items-center justify-center ${className}`}
+        aria-label="Đang nạp hình Tinh Linh"
+      >
+        <div
+          className="pointer-events-none absolute inset-[14%] rounded-full blur-xl opacity-55 animate-pulse"
+          style={{
+            background: `radial-gradient(circle, ${elMeta.glow} 0%, transparent 72%)`,
+          }}
+        />
+        <div
+          className="pointer-events-none relative h-[52%] w-[52%] rounded-full border-2 border-dashed opacity-70 animate-spin"
+          style={{
+            borderColor: elMeta.color,
+            animationDuration: '3.2s',
+          }}
+        />
+        <div
+          className="pointer-events-none absolute h-[22%] w-[22%] rounded-full opacity-80 animate-pulse"
+          style={{
+            background: `radial-gradient(circle, #ffffff 0%, ${elMeta.color} 70%, transparent 100%)`,
+            boxShadow: `0 0 18px ${elMeta.glow}`,
+          }}
+        />
       </div>
     );
   }
@@ -987,7 +1026,7 @@ function renderMonsterBody(m: Monster, evolved: boolean, uid: string) {
       );
 
     // 36. Thiên Long Chòm Sao -> Vũ Trụ Chân Long Đế
-    default:
+    case 'cosmos_09':
       return (
         <g>
           {/* Constellation Lines & Stars */}
@@ -1013,6 +1052,367 @@ function renderMonsterBody(m: Monster, evolved: boolean, uid: string) {
           <polygon points="70,90 94,52 146,52 170,90 146,130 94,130" fill={fillBody} stroke="#1e1b4b" strokeWidth="4" />
           {renderAnimeEyes(100, 140, 88, uid, m.eyeColor, true)}
           <polygon points="108,112 120,122 132,112" fill="#fde047" />
+        </g>
+      );
+
+    // ==================== VÙNG 5: THUNG LŨNG HỎA SƠN ====================
+    // 37. Hỏa Hồ Ly Nhỏ -> Cửu Vĩ Viêm Hồ
+    case 'volcano_01':
+      return (
+        <g>
+          {/* Flaming Fox Tails */}
+          <path d="M150 182 Q216 154 212 86 Q184 114 162 144 Z" fill="#facc15" stroke="#7c2d12" strokeWidth="3.5" filter={`url(#glow_${uid})`} />
+          {evolved && (
+            <>
+              <path d="M90 182 Q24 154 28 86 Q56 114 78 144 Z" fill="#fb923c" stroke="#7c2d12" strokeWidth="3.5" />
+              <path d="M148 164 Q224 112 194 46 Q174 84 152 122 Z" fill="#fde047" stroke="#7c2d12" strokeWidth="3" />
+            </>
+          )}
+          <ellipse cx="120" cy="172" rx="40" ry="34" fill={fillBody} stroke="#7c2d12" strokeWidth="3.5" />
+          <polygon points="72,88 46,24 104,58" fill="#ea580c" stroke="#7c2d12" strokeWidth="3.5" />
+          <polygon points="168,88 194,24 136,58" fill="#ea580c" stroke="#7c2d12" strokeWidth="3.5" />
+          <polygon points="78,76 58,40 94,62" fill="#fde047" />
+          <polygon points="162,76 182,40 146,62" fill="#fde047" />
+          <polygon points="68,104 94,60 146,60 172,104 140,140 100,140" fill={fillBody} stroke="#7c2d12" strokeWidth="3.5" />
+          <path d="M112 68 L120 44 L128 68 Z" fill="#fde047" filter={`url(#glow_${uid})`} />
+          {renderAnimeEyes(100, 140, 102, uid, m.eyeColor, evolved)}
+          <polygon points="115,118 125,118 120,126" fill="#7c2d12" />
+        </g>
+      );
+
+    // 38. Kỳ Nhông Nham Thạch -> Hỏa Giáp Kỳ Đà
+    case 'volcano_02':
+      return (
+        <g>
+          {/* Magma Back Plates & Flame Tail */}
+          <path d="M162 178 Q218 172 216 122 Q196 144 170 156 Z" fill="#f97316" stroke="#431407" strokeWidth="3.5" />
+          <circle cx="212" cy="116" r="12" fill="#fde047" filter={`url(#glow_${uid})`} />
+          <polygon points="84,122 120,96 156,122 162,196 120,210 78,196" fill={fillBody} stroke="#431407" strokeWidth="4" />
+          <polygon points="104,138 120,124 136,138 130,184 110,184" fill="#fdba74" opacity="0.85" />
+          {/* Armored Salamander Head */}
+          <ellipse cx="120" cy="96" rx="46" ry="34" fill={fillBody} stroke="#431407" strokeWidth="4" />
+          <polygon points="74,80 58,48 92,66" fill="#facc15" stroke="#431407" strokeWidth="3" />
+          <polygon points="166,80 182,48 148,66" fill="#facc15" stroke="#431407" strokeWidth="3" />
+          {renderAnimeEyes(98, 142, 96, uid, m.eyeColor, evolved)}
+          <path d="M104 116 Q120 124 136 116" fill="none" stroke="#431407" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      );
+
+    // 39. Phượng Con Tia Lửa -> Xích Dực Hỏa Phượng
+    case 'volcano_03':
+      return (
+        <g>
+          {/* Blazing Crimson Wings */}
+          <path d="M90 124 L14 66 L36 126 L18 164 L88 156 Z" fill="#ef4444" stroke="#7f1d1d" strokeWidth="3.5" />
+          <path d="M150 124 L226 66 L204 126 L222 164 L152 156 Z" fill="#ef4444" stroke="#7f1d1d" strokeWidth="3.5" />
+          <path d="M84 128 L34 92 L50 132 Z M156 128 L206 92 L190 132 Z" fill="#fde047" filter={`url(#glow_${uid})`} />
+          {/* Tail Plumes */}
+          <path d="M104 190 L88 230 L120 206 L152 230 L136 190 Z" fill="#f97316" stroke="#7f1d1d" strokeWidth="3" />
+          <ellipse cx="120" cy="156" rx="38" ry="44" fill={fillBody} stroke="#7f1d1d" strokeWidth="3.5" />
+          {/* Crown Crest */}
+          <path d="M104 62 L120 18 L136 62 L120 48 Z" fill="#fde047" stroke="#7f1d1d" strokeWidth="3" filter={`url(#glow_${uid})`} />
+          <circle cx="120" cy="94" r="36" fill={fillBody} stroke="#7f1d1d" strokeWidth="3.5" />
+          {renderAnimeEyes(102, 138, 92, uid, m.eyeColor, evolved)}
+          <polygon points="112,104 128,104 120,120" fill="#fde047" stroke="#7f1d1d" strokeWidth="2.5" />
+        </g>
+      );
+
+    // 40. Sư Tử Bờm Lửa -> Viêm Vương Sư Tử
+    case 'volcano_04':
+      return (
+        <g>
+          {/* Flame Mane */}
+          <path
+            d="M120 22 L140 52 L174 38 L168 74 L206 86 L180 118 L196 150 L158 152 L144 182 L120 162 L96 182 L82 152 L44 150 L60 118 L34 86 L72 74 L66 38 L100 52 Z"
+            fill="#f97316"
+            stroke="#7f1d1d"
+            strokeWidth="3.5"
+            filter={`url(#glow_${uid})`}
+          />
+          <ellipse cx="120" cy="182" rx="44" ry="30" fill={fillBody} stroke="#7f1d1d" strokeWidth="3.5" />
+          <circle cx="120" cy="106" r="40" fill={fillBody} stroke="#7f1d1d" strokeWidth="4" />
+          <polygon points="110,72 120,56 130,72" fill="#fde047" />
+          {renderAnimeEyes(100, 140, 106, uid, m.eyeColor, true)}
+          <polygon points="112,122 128,122 120,132" fill="#450a0a" />
+        </g>
+      );
+
+    // 41. Xích Long Nhỏ -> Dung Nham Hỏa Long Vương
+    case 'volcano_05':
+      return (
+        <g>
+          {/* Volcanic Dragon Wings */}
+          <path d="M90 124 L18 56 L40 120 L22 162 L90 162 Z" fill="#f97316" stroke="#450a0a" strokeWidth="3.5" />
+          <path d="M150 124 L222 56 L200 120 L218 162 L150 162 Z" fill="#f97316" stroke="#450a0a" strokeWidth="3.5" />
+          {/* Armored Lava Body */}
+          <path d="M74 134 Q120 118 166 134 L156 212 Q120 226 84 212 Z" fill={fillBody} stroke="#450a0a" strokeWidth="4" />
+          <polygon points="102,146 138,146 132,196 108,196" fill="#fde047" opacity="0.88" />
+          {/* Curved Magma Horns & Head */}
+          <path d="M84 66 L52 22 L88 46 Z" fill="#fde047" stroke="#450a0a" strokeWidth="3" />
+          <path d="M156 66 L188 22 L152 46 Z" fill="#fde047" stroke="#450a0a" strokeWidth="3" />
+          <polygon points="72,92 94,54 146,54 168,92 146,132 94,132" fill={fillBody} stroke="#450a0a" strokeWidth="4" />
+          {renderAnimeEyes(100, 140, 90, uid, m.eyeColor, true)}
+          <polygon points="108,112 120,122 132,112" fill="#fde047" />
+        </g>
+      );
+
+    // 42. Thần Đá Hỏa Lõi -> Hỏa Sơn Cự Nhân
+    case 'volcano_06':
+      return (
+        <g>
+          {/* Floating Obsidian Shoulders */}
+          <polygon points="22,126 68,86 84,154 34,174" fill="#431407" stroke="#fb923c" strokeWidth="3.5" />
+          <polygon points="218,126 172,86 156,154 206,174" fill="#431407" stroke="#fb923c" strokeWidth="3.5" />
+          {/* Golem Torso with Magma Core */}
+          <polygon points="72,116 168,116 154,212 120,224 86,212" fill={fillBody} stroke="#431407" strokeWidth="4" />
+          <polygon points="120,136 142,164 120,192 98,164" fill="#fde047" stroke="#f97316" strokeWidth="3" filter={`url(#glow_${uid})`} />
+          {/* Craggy Crown Head */}
+          <polygon points="82,78 102,42 120,56 138,42 158,78 148,118 92,118" fill="#57534e" stroke="#431407" strokeWidth="4" />
+          <rect x="92" y="84" width="56" height="16" rx="6" fill="#1c1917" />
+          <circle cx="106" cy="92" r="6" fill="#fde047" filter={`url(#glow_${uid})`} />
+          <circle cx="134" cy="92" r="6" fill="#fde047" filter={`url(#glow_${uid})`} />
+        </g>
+      );
+
+    // 43. Bọ Cánh Cứng Than Hồng -> Giáp Viêm Độc Giác
+    case 'volcano_07':
+      return (
+        <g>
+          {/* Ember Horn */}
+          <path d="M120 14 L138 68 L120 56 L102 68 Z" fill="#fde047" stroke="#431407" strokeWidth="3.5" filter={`url(#glow_${uid})`} />
+          {/* Armored Carapace */}
+          <ellipse cx="120" cy="150" rx="56" ry="52" fill={fillBody} stroke="#431407" strokeWidth="4" />
+          <line x1="120" y1="104" x2="120" y2="202" stroke="#facc15" strokeWidth="3.5" />
+          {/* Glowing Ember Wing Seams */}
+          <circle cx="92" cy="148" r="8" fill="#fb923c" filter={`url(#glow_${uid})`} />
+          <circle cx="148" cy="148" r="8" fill="#fb923c" filter={`url(#glow_${uid})`} />
+          {/* Head Visor */}
+          <path d="M74 106 Q120 62 166 106 L156 124 L84 124 Z" fill="#7c2d12" stroke="#431407" strokeWidth="3.5" />
+          {renderAnimeEyes(100, 140, 102, uid, m.eyeColor, evolved)}
+        </g>
+      );
+
+    // 44. Sói Tro Tàn -> Liệt Hỏa Lang Vương
+    case 'volcano_08':
+      return (
+        <g>
+          {/* Ash & Flame Tail */}
+          <path d="M156 184 Q220 156 212 96 Q182 122 162 152 Z" fill="#f97316" stroke="#292524" strokeWidth="3.5" />
+          {/* Sleek Wolf Body */}
+          <ellipse cx="120" cy="172" rx="44" ry="34" fill="#44403c" stroke="#1c1917" strokeWidth="3.5" />
+          {/* Flame Neck Ruff */}
+          <path d="M76 138 L94 122 L120 146 L146 122 L164 138 L142 164 L120 172 L98 164 Z" fill="#f97316" stroke="#7c2d12" strokeWidth="3" />
+          {/* Sharp Wolf Ears & Head */}
+          <polygon points="74,84 54,24 102,58" fill="#57534e" stroke="#1c1917" strokeWidth="3.5" />
+          <polygon points="166,84 186,24 138,58" fill="#57534e" stroke="#1c1917" strokeWidth="3.5" />
+          <polygon points="68,100 94,58 146,58 172,100 142,138 98,138" fill="#57534e" stroke="#1c1917" strokeWidth="3.5" />
+          <path d="M110 66 L120 88 L130 66" fill="none" stroke="#f97316" strokeWidth="3.5" />
+          {renderAnimeEyes(100, 140, 100, uid, m.eyeColor, true)}
+        </g>
+      );
+
+    // 45. Chim Sấm Lửa Nhỏ -> Thái Dương Chu Tước Thần
+    case 'volcano_09':
+      return (
+        <g>
+          {/* Solar Halo behind Suzaku */}
+          <circle cx="120" cy="108" r="84" fill="none" stroke="#fde047" strokeWidth="4" strokeDasharray="16 10" filter={`url(#glow_${uid})`} />
+          {/* Radiant Vermilion Phoenix Wings */}
+          <path d="M92 118 L10 42 L34 114 L14 166 L92 158 Z" fill="#ea580c" stroke="#7c2d12" strokeWidth="3.5" />
+          <path d="M148 118 L230 42 L206 114 L226 166 L148 158 Z" fill="#ea580c" stroke="#7c2d12" strokeWidth="3.5" />
+          <path d="M84 122 L28 76 L48 126 Z M156 122 L212 76 L192 126 Z" fill="#fde047" filter={`url(#glow_${uid})`} />
+          {/* Flowing Solar Tail Ribbons */}
+          <path d="M98 182 Q76 226 62 232 Q96 224 120 198 Q144 224 178 232 Q164 226 142 182 Z" fill="#facc15" stroke="#9a3412" strokeWidth="3" />
+          <ellipse cx="120" cy="150" rx="38" ry="44" fill={fillBody} stroke="#7c2d12" strokeWidth="4" />
+          <path d="M100 58 L120 12 L140 58 L120 44 Z" fill="#fde047" stroke="#7c2d12" strokeWidth="3" filter={`url(#glow_${uid})`} />
+          <circle cx="120" cy="92" r="36" fill={fillBody} stroke="#7c2d12" strokeWidth="4" />
+          {renderAnimeEyes(102, 138, 90, uid, m.eyeColor, true)}
+          <polygon points="112,102 128,102 120,120" fill="#fde047" stroke="#7c2d12" strokeWidth="2.5" />
+        </g>
+      );
+
+    // ==================== VÙNG 6: VƯƠNG QUỐC ĐẠI DƯƠNG ====================
+    // 46. Cá Heo Bong Bóng -> Lam Tinh Hải Đồn
+    case 'ocean_01':
+      return (
+        <g>
+          {/* Floating Rainbow Bubbles */}
+          <circle cx="48" cy="70" r="12" fill="#bae6fd" opacity="0.7" stroke="#38bdf8" strokeWidth="2" />
+          <circle cx="194" cy="64" r="9" fill="#e0f2fe" opacity="0.8" stroke="#38bdf8" strokeWidth="2" />
+          <circle cx="188" cy="108" r="6" fill="#67e8f9" opacity="0.75" />
+          {/* Dolphin Tail & Fins */}
+          <path d="M150 176 Q198 192 214 156 Q192 150 176 164 Q198 134 188 120 Q168 144 150 162 Z" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="3.5" />
+          <path d="M74 138 L34 160 L78 166 Z" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="3.5" />
+          {/* Sleek Dolphin Body & Head */}
+          <ellipse cx="118" cy="134" rx="52" ry="54" fill={fillBody} stroke="#0c4a6e" strokeWidth="4" />
+          <ellipse cx="116" cy="152" rx="34" ry="30" fill="#e0f2fe" opacity="0.88" />
+          <path d="M108 78 L120 44 L136 80 Z" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3" />
+          {renderAnimeEyes(96, 136, 118, uid, m.eyeColor, evolved)}
+          <path d="M108 138 Q118 148 128 138" fill="none" stroke="#0c4a6e" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      );
+
+    // 47. Rùa San Hô Nhỏ -> Hải Đảo Cự Quy
+    case 'ocean_02':
+      return (
+        <g>
+          {/* Glowing Coral Reef on Shell */}
+          <path d="M88 94 L76 54 L94 68 L104 42 L114 78 Z" fill="#f472b6" stroke="#0c4a6e" strokeWidth="2.5" />
+          <path d="M148 92 L162 50 L144 66 L134 40 L126 78 Z" fill="#2dd4bf" stroke="#0c4a6e" strokeWidth="2.5" />
+          {/* Coral Shell */}
+          <path d="M52 152 Q120 76 188 152 Z" fill={fillBody} stroke="#0c4a6e" strokeWidth="4" />
+          <path d="M56 154 L184 154 Q176 184 120 186 Q64 184 56 154 Z" fill="#bae6fd" stroke="#0c4a6e" strokeWidth="3.5" />
+          {/* Flippers */}
+          <ellipse cx="66" cy="186" rx="22" ry="12" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="3" />
+          <ellipse cx="174" cy="186" rx="22" ry="12" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="3" />
+          {/* Cute Turtle Head */}
+          <circle cx="120" cy="134" r="34" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="3.5" />
+          {renderAnimeEyes(104, 136, 132, uid, m.eyeColor, evolved)}
+          <path d="M112 148 Q120 155 128 148" fill="none" stroke="#0c4a6e" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      );
+
+    // 48. Hải Mã Ngọc Bích -> Thủy Long Hải Mã
+    case 'ocean_03':
+      return (
+        <g>
+          {/* Flowing Silk Fin */}
+          <path d="M146 116 Q216 98 206 152 Q184 138 196 178 Q164 166 146 156 Z" fill="#34d399" stroke="#0c4a6e" strokeWidth="3" opacity="0.92" />
+          {/* Curled Seahorse Body */}
+          <path
+            d="M110 88 C156 88 164 154 134 184 C112 206 80 202 82 178 C84 162 106 164 108 178"
+            fill="none"
+            stroke={fillBody}
+            strokeWidth="36"
+            strokeLinecap="round"
+          />
+          <path
+            d="M110 88 C156 88 164 154 134 184 C112 206 80 202 82 178"
+            fill="none"
+            stroke="#0c4a6e"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+          {/* Jade Crown & Head */}
+          <polygon points="96,52 114,22 126,48 142,26 142,58" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3" />
+          <circle cx="114" cy="84" r="32" fill={fillBody} stroke="#0c4a6e" strokeWidth="3.5" />
+          <polygon points="82,86 52,96 84,104" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3" />
+          {renderAnimeEyes(98, 128, 82, uid, m.eyeColor, evolved)}
+        </g>
+      );
+
+    // 49. Cá Mập Sóng Thần -> Bá Chủ Đại Dương Sa Ngư
+    case 'ocean_04':
+      return (
+        <g>
+          {/* Dorsal Fin & Side Fins */}
+          <path d="M102 68 L124 18 L146 70 Z" fill="#0284c7" stroke="#082f49" strokeWidth="3.5" />
+          <path d="M74 134 L18 160 L74 172 Z" fill="#0284c7" stroke="#082f49" strokeWidth="3.5" />
+          <path d="M166 134 L222 160 L166 172 Z" fill="#0284c7" stroke="#082f49" strokeWidth="3.5" />
+          {/* Armored Shark Body */}
+          <ellipse cx="120" cy="138" rx="54" ry="62" fill={fillBody} stroke="#082f49" strokeWidth="4" />
+          <ellipse cx="120" cy="158" rx="34" ry="38" fill="#e0f2fe" />
+          {/* Fierce Shark Jaw & Eyes */}
+          {renderAnimeEyes(96, 144, 110, uid, m.eyeColor, true)}
+          <path d="M92 142 Q120 156 148 142" fill="none" stroke="#082f49" strokeWidth="3.5" />
+          <polygon points="100,144 106,154 112,146" fill="#ffffff" />
+          <polygon points="128,146 134,154 140,144" fill="#ffffff" />
+        </g>
+      );
+
+    // 50. Bạch Tuộc Lam Quang -> Hải Vương Kraken Pha Lê
+    case 'ocean_05':
+      return (
+        <g>
+          {/* Bioluminescent Tentacles */}
+          <path d="M68 158 Q30 184 44 218 Q62 204 82 178" fill="none" stroke="#38bdf8" strokeWidth="14" strokeLinecap="round" />
+          <path d="M172 158 Q210 184 196 218 Q178 204 158 178" fill="none" stroke="#38bdf8" strokeWidth="14" strokeLinecap="round" />
+          <path d="M96 172 Q84 214 98 226" fill="none" stroke="#1d4ed8" strokeWidth="14" strokeLinecap="round" />
+          <path d="M144 172 Q156 214 142 226" fill="none" stroke="#1d4ed8" strokeWidth="14" strokeLinecap="round" />
+          {/* Crystal Mantle Head */}
+          <path d="M64 128 Q62 42 120 34 Q178 42 176 128 Q176 172 120 174 Q64 172 64 128 Z" fill={fillBody} stroke="#1e3a8a" strokeWidth="4" />
+          <polygon points="120,46 134,74 120,92 106,74" fill="#67e8f9" filter={`url(#glow_${uid})`} />
+          {renderAnimeEyes(98, 142, 124, uid, m.eyeColor, true)}
+        </g>
+      );
+
+    // 51. Thủy Giao Nhỏ -> Thương Hải Thần Long
+    case 'ocean_06':
+      return (
+        <g>
+          {/* Water Ribbon Wings */}
+          <path d="M90 120 Q20 72 28 134 Q54 122 36 168 L92 156 Z" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3.5" />
+          <path d="M150 120 Q220 72 212 134 Q186 122 204 168 L148 156 Z" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3.5" />
+          {/* Serpentine Sea Dragon Body */}
+          <path d="M74 132 Q120 116 166 132 L156 214 Q120 228 84 214 Z" fill={fillBody} stroke="#0c4a6e" strokeWidth="4" />
+          <circle cx="120" cy="164" r="16" fill="#fef08a" filter={`url(#glow_${uid})`} />
+          {/* Coral Antler Horns & Head */}
+          <path d="M88 60 L58 20 L84 44 L98 22 L106 54 Z" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3" />
+          <path d="M152 60 L182 20 L156 44 L142 22 L134 54 Z" fill="#67e8f9" stroke="#0c4a6e" strokeWidth="3" />
+          <polygon points="72,92 94,54 146,54 168,92 146,132 94,132" fill={fillBody} stroke="#0c4a6e" strokeWidth="4" />
+          {renderAnimeEyes(100, 140, 90, uid, m.eyeColor, true)}
+        </g>
+      );
+
+    // 52. Cua Ngọc Trai Nhỏ -> Thiết Kìm San Hô Vương
+    case 'ocean_07':
+      return (
+        <g>
+          {/* Giant Pearl Claws */}
+          <path d="M62 128 Q22 96 34 64 Q54 78 58 96 Q70 76 80 96 Z" fill="#f472b6" stroke="#0c4a6e" strokeWidth="3.5" />
+          <path d="M178 128 Q218 96 206 64 Q186 78 182 96 Q170 76 160 96 Z" fill="#f472b6" stroke="#0c4a6e" strokeWidth="3.5" />
+          {/* Glowing Pearl on Crown */}
+          <circle cx="120" cy="72" r="22" fill="#f8fafc" stroke="#38bdf8" strokeWidth="3" filter={`url(#glow_${uid})`} />
+          {/* Armored Crab Body */}
+          <ellipse cx="120" cy="144" rx="58" ry="44" fill={fillBody} stroke="#0c4a6e" strokeWidth="4" />
+          <path d="M74 176 L54 204 M94 182 L82 212 M166 176 L186 204 M146 182 L158 212" stroke="#0c4a6e" strokeWidth="6" strokeLinecap="round" />
+          {renderAnimeEyes(98, 142, 138, uid, m.eyeColor, evolved)}
+          <path d="M110 158 Q120 166 130 158" fill="none" stroke="#0c4a6e" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      );
+
+    // 53. Sứa Pha Lê Lam -> Nguyệt Quang Thủy Mẫu
+    case 'ocean_08':
+      return (
+        <g>
+          {/* Luminous Ribbon Tentacles */}
+          <path d="M84 146 Q70 184 86 222" fill="none" stroke="#c084fc" strokeWidth="7" strokeLinecap="round" filter={`url(#glow_${uid})`} />
+          <path d="M108 150 Q100 192 112 228" fill="none" stroke="#67e8f9" strokeWidth="8" strokeLinecap="round" />
+          <path d="M132 150 Q140 192 128 228" fill="none" stroke="#67e8f9" strokeWidth="8" strokeLinecap="round" />
+          <path d="M156 146 Q170 184 154 222" fill="none" stroke="#c084fc" strokeWidth="7" strokeLinecap="round" filter={`url(#glow_${uid})`} />
+          {/* Translucent Crystal Dome */}
+          <path d="M52 134 Q54 44 120 42 Q186 44 188 134 Q154 154 120 144 Q86 154 52 134 Z" fill={fillBody} stroke="#e0f2fe" strokeWidth="3.5" opacity="0.92" />
+          <path d="M114 66 A12 12 0 1 0 130 78 A9 9 0 1 1 114 66 Z" fill="#fef08a" filter={`url(#glow_${uid})`} />
+          {renderAnimeEyes(100, 140, 110, uid, m.eyeColor, false)}
+        </g>
+      );
+
+    // 54. Cá Voi Mây Nước -> Cự Kình Hải Thần Vương
+    case 'ocean_09':
+      return (
+        <g>
+          {/* Ocean Halo & Cloud Mist */}
+          <circle cx="120" cy="116" r="86" fill="none" stroke="#67e8f9" strokeWidth="3.5" strokeDasharray="16 10" filter={`url(#glow_${uid})`} />
+          {/* Majestic Whale Tail & Wing Fins */}
+          <path d="M52 146 L12 118 L24 166 L64 170 Z" fill="#38bdf8" stroke="#082f49" strokeWidth="3.5" />
+          <path d="M188 146 L228 118 L216 166 L176 170 Z" fill="#38bdf8" stroke="#082f49" strokeWidth="3.5" />
+          {/* Colossal Celestial Whale Body */}
+          <ellipse cx="120" cy="134" rx="68" ry="54" fill={fillBody} stroke="#082f49" strokeWidth="4" />
+          <path d="M62 152 Q120 192 178 152 Q152 184 120 186 Q88 184 62 152 Z" fill="#e0f2fe" />
+          {/* Water Spout Crown */}
+          <path d="M120 80 Q104 42 82 54 M120 80 Q136 42 158 54" fill="none" stroke="#67e8f9" strokeWidth="6" strokeLinecap="round" filter={`url(#glow_${uid})`} />
+          <polygon points="104,84 120,62 136,84" fill="#fef08a" stroke="#082f49" strokeWidth="2.5" />
+          {renderAnimeEyes(92, 148, 126, uid, m.eyeColor, true)}
+        </g>
+      );
+
+    // Smart Elemental Emblem Fallback
+    default:
+      return (
+        <g>
+          <circle cx="120" cy="120" r="68" fill={fillBody} stroke="#0f172a" strokeWidth="4" />
+          <circle cx="120" cy="120" r="46" fill="none" stroke={m.secondaryColor} strokeWidth="3" strokeDasharray="10 8" />
+          {renderAnimeEyes(100, 140, 118, uid, m.eyeColor, evolved)}
         </g>
       );
   }

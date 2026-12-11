@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ASSETS_CONFIG } from '../../config/assetsConfig';
 import { driveAssetStore, useDriveAssetsVersion } from '../../services/driveAssetStore';
+import { isRawImageLoaded } from '../../services/transparentSpriteCache';
 
 export type BackdropKey = keyof typeof ASSETS_CONFIG.backgrounds;
 
@@ -51,10 +52,24 @@ const BACKDROP_PALETTES: Record<
   },
   temple: {
     sky: 'linear-gradient(180deg, #240b2e 0%, #3b1332 42%, #0c0717 100%)',
-    glow1: 'rgba(249, 115, 22, 0.28)',
-    glow2: 'rgba(168, 85, 247, 0.34)',
+    glow1: 'rgba(168, 85, 247, 0.32)',
+    glow2: 'rgba(249, 115, 22, 0.24)',
     floor: 'rgba(24, 10, 32, 0.9)',
+    particle: '#d8b4fe',
+  },
+  volcano: {
+    sky: 'linear-gradient(180deg, #2b0a07 0%, #5c190c 46%, #140706 100%)',
+    glow1: 'rgba(249, 115, 22, 0.34)',
+    glow2: 'rgba(239, 68, 68, 0.28)',
+    floor: 'rgba(28, 10, 8, 0.92)',
     particle: '#fdba74',
+  },
+  ocean: {
+    sky: 'linear-gradient(180deg, #062545 0%, #0b4a78 46%, #05152b 100%)',
+    glow1: 'rgba(14, 165, 233, 0.34)',
+    glow2: 'rgba(56, 189, 248, 0.28)',
+    floor: 'rgba(6, 24, 48, 0.9)',
+    particle: '#7dd3fc',
   },
   shop: {
     sky: 'radial-gradient(ellipse at 30% 25%, #24193d 0%, #0d1326 60%, #060913 100%)',
@@ -87,28 +102,58 @@ export const StageBackdrop: React.FC<StageBackdropProps> = ({
   children,
 }) => {
   const driveAssetsVersion = useDriveAssetsVersion();
-  const candidates = driveAssetStore.getBackgroundCandidates(bgKey);
+  const candidates = useMemo(() => {
+    void driveAssetsVersion;
+    return driveAssetStore.getBackgroundCandidates(bgKey, 'full');
+  }, [bgKey, driveAssetsVersion]);
+  const bundledDefault = driveAssetStore.getBundledDefaultBackground(bgKey);
   const candidatesKey = `${driveAssetsVersion}:${candidates.join('|')}`;
   const [candidateIdx, setCandidateIdx] = useState(0);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(() => {
+    const first = candidates[0];
+    return first && isRawImageLoaded(first) ? first : null;
+  });
 
   useEffect(() => {
     setCandidateIdx(0);
+    const first = candidates[0];
+    setLoadedUrl(first && isRawImageLoaded(first) ? first : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidatesKey]);
 
   const activeSrc = candidates[candidateIdx];
   const imgFailed = !activeSrc;
+  const isActiveLoaded =
+    Boolean(activeSrc) &&
+    (loadedUrl === activeSrc || activeSrc === bundledDefault || isRawImageLoaded(activeSrc));
   const pal = BACKDROP_PALETTES[bgKey];
 
   return (
     <div className="relative h-full w-full overflow-hidden" style={{ background: pal.sky }}>
-      {/* Optional User-Supplied or Google Drive Background Image */}
+      {/* Instant 0ms bundled Anime region base layer while higher-priority Drive background fades in */}
+      {bundledDefault && activeSrc !== bundledDefault && (
+        <img
+          src={bundledDefault}
+          alt=""
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80 transition-transform duration-300"
+          style={{
+            transform: `scale(1.06) translate(${parallax.x * -12}px, ${parallax.y * -8}px)`,
+          }}
+        />
+      )}
+
+      {/* Primary Google Drive / Local / Bundled Anime Background Image with smooth zero-flash fade-in */}
       {!imgFailed && (
         <img
           src={activeSrc}
           alt=""
           referrerPolicy="no-referrer"
+          decoding="async"
+          onLoad={() => setLoadedUrl(activeSrc)}
           onError={() => setCandidateIdx((i) => i + 1)}
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-300"
+          className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-all duration-300 ${
+            isActiveLoaded ? 'opacity-80' : 'opacity-0'
+          }`}
           style={{
             transform: `scale(1.06) translate(${parallax.x * -12}px, ${parallax.y * -8}px)`,
           }}
@@ -213,6 +258,31 @@ export const StageBackdrop: React.FC<StageBackdropProps> = ({
             </g>
           )}
 
+          {bgKey === 'volcano' && (
+            <g>
+              {/* Volcanic Peaks & Glowing Lava Rivers */}
+              <polygon points="80,740 360,260 660,740" fill="#290d0a" />
+              <polygon points="315,335 360,260 410,340 375,380 340,365" fill="#f97316" opacity="0.65" />
+              <polygon points="940,740 1240,220 1560,740" fill="#240b08" />
+              <path d="M1235 230 Q1200 420 1120 690" fill="none" stroke="#fb923c" strokeWidth="18" opacity="0.55" />
+              <path d="M0 710 Q420 660 840 710 T1600 690 L1600 900 L0 900 Z" fill="#1a0806" />
+              <path d="M240 760 Q640 720 1120 790" fill="none" stroke="#f97316" strokeWidth="14" opacity="0.5" />
+            </g>
+          )}
+
+          {bgKey === 'ocean' && (
+            <g>
+              {/* Sunlight Caustic Beams */}
+              <polygon points="380,0 560,0 740,760 440,760" fill="#38bdf8" opacity="0.12" />
+              <polygon points="860,0 1060,0 1260,760 940,760" fill="#67e8f9" opacity="0.12" />
+              {/* Underwater Coral Palace Arches */}
+              <path d="M520 710 L520 420 Q800 220 1080 420 L1080 710" fill="none" stroke="#38bdf8" strokeWidth="20" opacity="0.32" />
+              <path d="M0 720 Q360 640 780 710 T1600 690 L1600 900 L0 900 Z" fill="#061f3b" />
+              <circle cx="240" cy="480" r="14" fill="#bae6fd" opacity="0.28" />
+              <circle cx="1340" cy="390" r="18" fill="#bae6fd" opacity="0.24" />
+            </g>
+          )}
+
           {(bgKey === 'title' || bgKey === 'world_map' || bgKey === 'shop' || bgKey === 'dex') && (
             <g>
               <circle cx="800" cy="450" r="340" fill="none" stroke="#38bdf8" strokeWidth="1" opacity="0.14" />
@@ -242,8 +312,9 @@ export const StageBackdrop: React.FC<StageBackdropProps> = ({
         ))}
       </div>
 
-      {/* Measured Contrast Scrim */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/75" />
+      {/* Measured 25% Dark Contrast Scrim so map artwork shines while UI stays ultra-crisp */}
+      <div className="pointer-events-none absolute inset-0 bg-slate-950/25" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/70" />
 
       {/* Foreground Content */}
       <div className="relative z-10 h-full w-full">{children}</div>

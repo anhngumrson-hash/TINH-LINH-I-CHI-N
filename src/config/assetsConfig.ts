@@ -3,6 +3,13 @@
  * Giữ nguyên 100% đường dẫn monsters/backgrounds/ui/audio hiện có và bổ sung data CSV/JSON.
  */
 
+import mapForestAnime from '../assets/images/map_forest_anime_1796866055411.jpg';
+import mapCityAnime from '../assets/images/map_city_anime_1796866052780.jpg';
+import mapSnowAnime from '../assets/images/map_snow_anime_1796866054084.jpg';
+import mapCosmosAnime from '../assets/images/map_cosmos_anime_1796866054198.jpg';
+import mapVolcanoAnime from '../assets/images/map_volcano_anime_1796866055479.jpg';
+import mapOceanAnime from '../assets/images/map_ocean_anime_1796866060064.jpg';
+
 export const DEFAULT_GOOGLE_DRIVE_SYNC_URL =
   'https://script.google.com/macros/s/AKfycbzfQxLtn7EDUnERFDyQMPVdkI1NL9gS9bUX3UFppzleo3RR-sGy9wvvYmVFhANF4xCqnw/exec';
 
@@ -14,6 +21,22 @@ export const ASSETS_CONFIG = {
     getSprite: (id: string, evolved = false): string =>
       evolved ? `/assets/monsters/${id}_evo.png` : `/assets/monsters/${id}.png`,
   },
+  maps: {
+    forest: '/assets/maps/map_forest.png',
+    cyber: '/assets/maps/map_city.png',
+    glacier: '/assets/maps/map_snow.png',
+    temple: '/assets/maps/map_cosmos.png',
+    volcano: '/assets/maps/map_volcano.png',
+    ocean: '/assets/maps/map_ocean.png',
+  },
+  defaultMapImages: {
+    forest: mapForestAnime,
+    cyber: mapCityAnime,
+    glacier: mapSnowAnime,
+    temple: mapCosmosAnime,
+    volcano: mapVolcanoAnime,
+    ocean: mapOceanAnime,
+  },
   backgrounds: {
     title: '/assets/backgrounds/title_bg.jpg',
     world_map: '/assets/backgrounds/world_map.jpg',
@@ -21,6 +44,8 @@ export const ASSETS_CONFIG = {
     cyber: '/assets/backgrounds/bg_cyber.jpg',
     glacier: '/assets/backgrounds/bg_glacier.jpg',
     temple: '/assets/backgrounds/bg_temple.jpg',
+    volcano: '/assets/backgrounds/bg_volcano.jpg',
+    ocean: '/assets/backgrounds/bg_ocean.jpg',
     shop: '/assets/backgrounds/bg_shop.jpg',
     dex: '/assets/backgrounds/bg_dex.jpg',
   },
@@ -47,6 +72,8 @@ export const ASSETS_CONFIG = {
       battle_cyber: '/assets/audio/bgm/battle_cyber.mp3',
       battle_glacier: '/assets/audio/bgm/battle_glacier.mp3',
       battle_temple: '/assets/audio/bgm/battle_temple.mp3',
+      battle_volcano: '/assets/audio/bgm/battle_volcano.mp3',
+      battle_ocean: '/assets/audio/bgm/battle_ocean.mp3',
       shop: '/assets/audio/bgm/shop.mp3',
     },
     sfx: {

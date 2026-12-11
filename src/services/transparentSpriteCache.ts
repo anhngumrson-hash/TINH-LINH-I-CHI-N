@@ -7,11 +7,214 @@ export interface WhiteBgRemovalOptions {
   autoTrim?: boolean;
 }
 
+export type SpriteLoadStatus = 'loading' | 'ready' | 'fallback';
+
+const IDB_NAME = 'anime_quiz_sprite_cache_v1';
+const IDB_STORE = 'sprites';
+const IDB_MAX_ENTRIES = 260;
+
+interface CachedSpriteRecord {
+  key: string;
+  blob: Blob;
+  updatedAt: number;
+}
+
 const processedUrlCache = new Map<string, string>();
 const inFlightCache = new Map<string, Promise<string | null>>();
+const failedUrlCache = new Set<string>();
+const loadedRawImageCache = new Set<string>();
+const inFlightRawCache = new Map<string, Promise<boolean>>();
+
+let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openSpriteDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) {
+    return Promise.resolve(null);
+  }
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          const store = db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+          store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+
+  return dbPromise;
+}
+
+async function readBlobFromIdb(key: string): Promise<Blob | null> {
+  const db = await openSpriteDb();
+  if (!db) return null;
+  return new Promise<Blob | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const record = req.result as CachedSpriteRecord | undefined;
+        resolve(record?.blob instanceof Blob ? record.blob : null);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+let writeCountSincePrune = 0;
+
+async function writeBlobToIdb(key: string, blob: Blob): Promise<void> {
+  const db = await openSpriteDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      const record: CachedSpriteRecord = { key, blob, updatedAt: Date.now() };
+      store.put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+
+  writeCountSincePrune += 1;
+  if (writeCountSincePrune >= 25) {
+    writeCountSincePrune = 0;
+    void pruneIdbIfNeeded(db);
+  }
+}
+
+async function pruneIdbIfNeeded(db: IDBDatabase): Promise<void> {
+  try {
+    const count = await new Promise<number>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    });
+    if (count <= IDB_MAX_ENTRIES) return;
+
+    const toDelete = count - Math.floor(IDB_MAX_ENTRIES * 0.85);
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const index = tx.objectStore(IDB_STORE).index('updatedAt');
+      let deleted = 0;
+      const cursorReq = index.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor || deleted >= toDelete) return;
+        cursor.delete();
+        deleted += 1;
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
+export function resetFailedImageCache(): void {
+  failedUrlCache.clear();
+}
+
+export async function clearAllSpriteCaches(): Promise<void> {
+  processedUrlCache.forEach((val) => {
+    if (val.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(val);
+      } catch {
+        // ignore
+      }
+    }
+  });
+  processedUrlCache.clear();
+  inFlightCache.clear();
+  failedUrlCache.clear();
+  loadedRawImageCache.clear();
+  inFlightRawCache.clear();
+
+  const db = await openSpriteDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
 
 function getCacheKey(url: string, opts: WhiteBgRemovalOptions): string {
-  return `${opts.removeInteriorPureWhite ? '1' : '0'}:${opts.autoTrim === false ? '0' : '1'}:${url}`;
+  return `v2:${opts.removeInteriorPureWhite ? '1' : '0'}:${opts.autoTrim === false ? '0' : '1'}:${url}`;
+}
+
+export function isSpriteCachedInRam(url: string, opts: WhiteBgRemovalOptions = {}): boolean {
+  return processedUrlCache.has(getCacheKey(url, opts));
+}
+
+export function isRawImageLoaded(url: string): boolean {
+  return loadedRawImageCache.has(url);
+}
+
+/**
+ * Tải trước & giải mã ảnh thô (dùng cho ảnh nền, bản đồ, Boss Cut-In) để hiển thị tức thì 0ms.
+ */
+export function preloadRawImage(url: string): Promise<boolean> {
+  if (!url || typeof window === 'undefined') return Promise.resolve(false);
+  if (loadedRawImageCache.has(url)) return Promise.resolve(true);
+  if (failedUrlCache.has(url)) return Promise.resolve(false);
+
+  const pending = inFlightRawCache.get(url);
+  if (pending) return pending;
+
+  const task = new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .catch(() => undefined)
+          .finally(() => {
+            loadedRawImageCache.add(url);
+            inFlightRawCache.delete(url);
+            resolve(true);
+          });
+      } else {
+        loadedRawImageCache.add(url);
+        inFlightRawCache.delete(url);
+        resolve(true);
+      }
+    };
+    img.onerror = () => {
+      failedUrlCache.add(url);
+      inFlightRawCache.delete(url);
+      resolve(false);
+    };
+    img.src = url;
+  });
+
+  inFlightRawCache.set(url, task);
+  return task;
 }
 
 function loadImageWithCors(url: string): Promise<HTMLImageElement> {
@@ -19,6 +222,7 @@ function loadImageWithCors(url: string): Promise<HTMLImageElement> {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
     img.src = url;
@@ -32,7 +236,6 @@ function isBorderWhiteOrLightGray(r: number, g: number, b: number, a: number): b
   const sat = maxC - minC;
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-  // Solid white, off-white, JPEG near-white, or light neutral gray/checkerboard (#CCCCCC - #FFFFFF)
   if (minC >= 200 && sat <= 24) return true;
   if (lum >= 224 && sat <= 36) return true;
   if (lum >= 238 && sat <= 48) return true;
@@ -48,19 +251,42 @@ function isSoftHaloPixel(r: number, g: number, b: number, a: number): boolean {
   return lum >= 186 && sat <= 46;
 }
 
+function encodeCanvasCompactBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(
+      (webpBlob) => {
+        if (webpBlob && webpBlob.size > 0) {
+          resolve(webpBlob);
+          return;
+        }
+        canvas.toBlob((pngBlob) => resolve(pngBlob), 'image/png');
+      },
+      'image/webp',
+      0.92
+    );
+  });
+}
+
 async function processWhiteBackgroundRemoval(
   url: string,
+  cacheKey: string,
   opts: WhiteBgRemovalOptions
 ): Promise<string | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined') return url;
+
+  // Tier 2: Check persistent IndexedDB cache first (~3-8ms offline!)
+  const cachedBlob = await readBlobFromIdb(cacheKey);
+  if (cachedBlob) {
+    return URL.createObjectURL(cachedBlob);
+  }
 
   const img = await loadImageWithCors(url);
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
   if (!srcW || !srcH) return null;
 
-  // Keep working resolution sharp yet super fast (~20ms)
-  const MAX_DIM = 800;
+  // Keep working resolution sharp yet super fast
+  const MAX_DIM = 768;
   const scale = Math.min(1, MAX_DIM / Math.max(srcW, srcH));
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
@@ -78,17 +304,18 @@ async function processWhiteBackgroundRemoval(
     imgData = ctx.getImageData(0, 0, w, h);
   } catch {
     // Tainted canvas (no CORS header on this host) -> return raw URL safely
+    loadedRawImageCache.add(url);
     return url;
   }
 
   const data = imgData.data;
   const totalPixels = w * h;
 
-  // 1. Check if perimeter is already transparent -> skip processing!
+  // 1. Fast perimeter check: if already transparent, skip flood-fill entirely & persist compact WebP to IndexedDB!
   let borderSamples = 0;
   let alreadyTransparentBorder = 0;
-  const stepX = Math.max(1, Math.floor(w / 40));
-  const stepY = Math.max(1, Math.floor(h / 40));
+  const stepX = Math.max(1, Math.floor(w / 32));
+  const stepY = Math.max(1, Math.floor(h / 32));
   for (let x = 0; x < w; x += stepX) {
     borderSamples += 2;
     if (data[x * 4 + 3] < 20) alreadyTransparentBorder++;
@@ -96,183 +323,178 @@ async function processWhiteBackgroundRemoval(
   }
   for (let y = 0; y < h; y += stepY) {
     borderSamples += 2;
-    if (data[(y * w) * 4 + 3] < 20) alreadyTransparentBorder++;
+    if (data[y * w * 4 + 3] < 20) alreadyTransparentBorder++;
     if (data[(y * w + (w - 1)) * 4 + 3] < 20) alreadyTransparentBorder++;
   }
-  if (borderSamples > 0 && alreadyTransparentBorder / borderSamples >= 0.65) {
-    return url;
-  }
 
-  // 2. Edge-connected 4-neighbor BFS flood-fill for white/near-white background
-  const bgMask = new Uint8Array(totalPixels);
-  const queue = new Int32Array(totalPixels);
-  let head = 0;
-  let tail = 0;
+  const isAlreadyTransparent =
+    borderSamples > 0 && alreadyTransparentBorder / borderSamples >= 0.65;
 
-  const trySeed = (idx: number) => {
-    if (bgMask[idx] !== 0) return;
-    const p = idx * 4;
-    if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-      bgMask[idx] = 1;
-      queue[tail++] = idx;
-    }
-  };
-
-  for (let x = 0; x < w; x++) {
-    trySeed(x);
-    trySeed((h - 1) * w + x);
-  }
-  for (let y = 1; y < h - 1; y++) {
-    trySeed(y * w);
-    trySeed(y * w + (w - 1));
-  }
-
-  // If no white background was detected along the edges, return original untouched
-  if (tail === 0) {
-    return url;
-  }
-
-  while (head < tail) {
-    const idx = queue[head++];
-    const x = idx % w;
-    const y = (idx - x) / w;
-
-    if (x > 0) {
-      const n = idx - 1;
-      if (bgMask[n] === 0) {
-        const p = n * 4;
-        if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-          bgMask[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-    }
-    if (x < w - 1) {
-      const n = idx + 1;
-      if (bgMask[n] === 0) {
-        const p = n * 4;
-        if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-          bgMask[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-    }
-    if (y > 0) {
-      const n = idx - w;
-      if (bgMask[n] === 0) {
-        const p = n * 4;
-        if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-          bgMask[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-    }
-    if (y < h - 1) {
-      const n = idx + w;
-      if (bgMask[n] === 0) {
-        const p = n * 4;
-        if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-          bgMask[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-    }
-  }
-
-  // Optional: remove enclosed pure-white holes (for Game Logo lettering like O, A, D, P, R)
-  if (opts.removeInteriorPureWhite) {
-    for (let idx = 0; idx < totalPixels; idx++) {
-      if (bgMask[idx] === 1) continue;
-      const p = idx * 4;
-      const r = data[p];
-      const g = data[p + 1];
-      const b = data[p + 2];
-      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-      if (minC >= 240 && maxC - minC <= 14) {
-        bgMask[idx] = 1;
-      }
-    }
-  }
-
-  // Clear all detected background pixels to alpha = 0
-  for (let idx = 0; idx < totalPixels; idx++) {
-    if (bgMask[idx] === 1) {
-      data[idx * 4 + 3] = 0;
-    }
-  }
-
-  // 3. Two-pass anti-aliased edge halo defringing (removes 1-2px white outline glow on dark stages)
-  const fringe1 = new Uint8Array(totalPixels);
-  for (let y = 1; y < h - 1; y++) {
-    const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const idx = row + x;
-      if (bgMask[idx] === 1) continue;
-      // Touches any 8-connected background pixel?
-      if (
-        bgMask[idx - 1] === 1 ||
-        bgMask[idx + 1] === 1 ||
-        bgMask[idx - w] === 1 ||
-        bgMask[idx + w] === 1 ||
-        bgMask[idx - w - 1] === 1 ||
-        bgMask[idx - w + 1] === 1 ||
-        bgMask[idx + w - 1] === 1 ||
-        bgMask[idx + w + 1] === 1
-      ) {
-        const p = idx * 4;
-        const r = data[p];
-        const g = data[p + 1];
-        const b = data[p + 2];
-        const a = data[p + 3];
-        if (isSoftHaloPixel(r, g, b, a)) {
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          const keep = Math.max(0, Math.min(1, (236 - lum) / 56));
-          data[p + 3] = Math.round(a * keep * keep);
-          if (keep > 0.08 && keep < 0.95) {
-            // Un-blend white contamination from edge color
-            data[p] = Math.max(0, Math.min(255, Math.round((r - (1 - keep) * 255) / keep)));
-            data[p + 1] = Math.max(0, Math.min(255, Math.round((g - (1 - keep) * 255) / keep)));
-            data[p + 2] = Math.max(0, Math.min(255, Math.round((b - (1 - keep) * 255) / keep)));
-          }
-          fringe1[idx] = 1;
-        }
-      }
-    }
-  }
-
-  // Pass 2: soften immediate inner ring if still very pale white
-  for (let y = 1; y < h - 1; y++) {
-    const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const idx = row + x;
-      if (bgMask[idx] === 1 || fringe1[idx] === 1) continue;
-      if (
-        fringe1[idx - 1] === 1 ||
-        fringe1[idx + 1] === 1 ||
-        fringe1[idx - w] === 1 ||
-        fringe1[idx + w] === 1
-      ) {
-        const p = idx * 4;
-        const r = data[p];
-        const g = data[p + 1];
-        const b = data[p + 2];
-        const a = data[p + 3];
-        const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-        const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum >= 218 && maxC - minC <= 28) {
-          const keep = Math.max(0, Math.min(1, (242 - lum) / 36));
-          data[p + 3] = Math.round(a * keep);
-        }
-      }
-    }
-  }
-
-  ctx.putImageData(imgData, 0, 0);
-
-  // 4. Optional auto-trim excess transparent margin so characters & items fill their stage box crisply
   let finalCanvas = canvas;
+
+  if (!isAlreadyTransparent) {
+    // 2. Edge-connected 4-neighbor BFS flood-fill for white/near-white background
+    const bgMask = new Uint8Array(totalPixels);
+    const queue = new Int32Array(totalPixels);
+    let head = 0;
+    let tail = 0;
+
+    const trySeed = (idx: number) => {
+      if (bgMask[idx] !== 0) return;
+      const p = idx * 4;
+      if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+        bgMask[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      trySeed(x);
+      trySeed((h - 1) * w + x);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      trySeed(y * w);
+      trySeed(y * w + (w - 1));
+    }
+
+    if (tail > 0) {
+      while (head < tail) {
+        const idx = queue[head++];
+        const x = idx % w;
+        const y = (idx - x) / w;
+
+        if (x > 0) {
+          const n = idx - 1;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (x < w - 1) {
+          const n = idx + 1;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (y > 0) {
+          const n = idx - w;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (y < h - 1) {
+          const n = idx + w;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isBorderWhiteOrLightGray(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+      }
+
+      if (opts.removeInteriorPureWhite) {
+        for (let idx = 0; idx < totalPixels; idx++) {
+          if (bgMask[idx] === 1) continue;
+          const p = idx * 4;
+          const r = data[p];
+          const g = data[p + 1];
+          const b = data[p + 2];
+          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+          if (minC >= 240 && maxC - minC <= 14) {
+            bgMask[idx] = 1;
+          }
+        }
+      }
+
+      for (let idx = 0; idx < totalPixels; idx++) {
+        if (bgMask[idx] === 1) {
+          data[idx * 4 + 3] = 0;
+        }
+      }
+
+      // Two-pass anti-aliased edge halo defringing
+      const fringe1 = new Uint8Array(totalPixels);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (bgMask[idx] === 1) continue;
+          if (
+            bgMask[idx - 1] === 1 ||
+            bgMask[idx + 1] === 1 ||
+            bgMask[idx - w] === 1 ||
+            bgMask[idx + w] === 1 ||
+            bgMask[idx - w - 1] === 1 ||
+            bgMask[idx - w + 1] === 1 ||
+            bgMask[idx + w - 1] === 1 ||
+            bgMask[idx + w + 1] === 1
+          ) {
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            if (isSoftHaloPixel(r, g, b, a)) {
+              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              const keep = Math.max(0, Math.min(1, (236 - lum) / 56));
+              data[p + 3] = Math.round(a * keep * keep);
+              if (keep > 0.08 && keep < 0.95) {
+                data[p] = Math.max(0, Math.min(255, Math.round((r - (1 - keep) * 255) / keep)));
+                data[p + 1] = Math.max(0, Math.min(255, Math.round((g - (1 - keep) * 255) / keep)));
+                data[p + 2] = Math.max(0, Math.min(255, Math.round((b - (1 - keep) * 255) / keep)));
+              }
+              fringe1[idx] = 1;
+            }
+          }
+        }
+      }
+
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (bgMask[idx] === 1 || fringe1[idx] === 1) continue;
+          if (
+            fringe1[idx - 1] === 1 ||
+            fringe1[idx + 1] === 1 ||
+            fringe1[idx - w] === 1 ||
+            fringe1[idx + w] === 1
+          ) {
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+            const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum >= 218 && maxC - minC <= 28) {
+              const keep = Math.max(0, Math.min(1, (242 - lum) / 36));
+              data[p + 3] = Math.round(a * keep);
+            }
+          }
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+    }
+  }
+
+  // Optional auto-trim excess transparent margin (applies cleanly to both cutout and pre-transparent PNGs)
   if (opts.autoTrim !== false) {
     let minX = w;
     let minY = h;
@@ -293,7 +515,6 @@ async function processWhiteBackgroundRemoval(
     if (maxX > minX && maxY > minY) {
       const contentW = maxX - minX + 1;
       const contentH = maxY - minY + 1;
-      // Only crop if removing meaningful padding (>6%)
       if (contentW < w * 0.94 || contentH < h * 0.94) {
         const pad = Math.round(Math.max(contentW, contentH) * 0.03);
         const outCanvas = document.createElement('canvas');
@@ -318,24 +539,22 @@ async function processWhiteBackgroundRemoval(
     }
   }
 
-  return await new Promise<string>((resolve) => {
-    finalCanvas.toBlob(
-      (blob) => {
-        if (blob) {
-          resolve(URL.createObjectURL(blob));
-        } else {
-          resolve(finalCanvas.toDataURL('image/png'));
-        }
-      },
-      'image/png'
-    );
-  });
+  const blob = await encodeCanvasCompactBlob(finalCanvas);
+  if (blob) {
+    // Persist asynchronously to IndexedDB so reloads are near-instant!
+    void writeBlobToIdb(cacheKey, blob);
+    return URL.createObjectURL(blob);
+  }
+
+  return finalCanvas.toDataURL('image/png');
 }
 
 export function getTransparentSpriteUrl(
   url: string,
   opts: WhiteBgRemovalOptions = {}
 ): Promise<string | null> {
+  if (!url || failedUrlCache.has(url)) return Promise.resolve(null);
+
   const key = getCacheKey(url, opts);
   const cached = processedUrlCache.get(key);
   if (cached) return Promise.resolve(cached);
@@ -343,16 +562,19 @@ export function getTransparentSpriteUrl(
   const pending = inFlightCache.get(key);
   if (pending) return pending;
 
-  const task = processWhiteBackgroundRemoval(url, opts)
+  const task = processWhiteBackgroundRemoval(url, key, opts)
     .then((result) => {
       inFlightCache.delete(key);
       if (result) {
         processedUrlCache.set(key, result);
+      } else {
+        failedUrlCache.add(url);
       }
       return result;
     })
     .catch(() => {
       inFlightCache.delete(key);
+      failedUrlCache.add(url);
       return null;
     });
 
@@ -361,70 +583,160 @@ export function getTransparentSpriteUrl(
 }
 
 /**
- * React hook tự động tải ảnh từ danh sách candidate URLs và xóa nền trắng bằng Canvas (có cache).
- * - Nếu URL hiện tại tải lỗi -> tự động thử URL dự phòng tiếp theo.
- * - Nếu tất cả URL lỗi -> trả về src = undefined để component tự fallback sang đồ họa SVG Anime!
+ * Tìm nhanh candidate đầu tiên chưa bị ghi nhận lỗi 404.
+ */
+function findFirstViableIndex(candidates: string[], startAt = 0): number {
+  for (let i = startAt; i < candidates.length; i++) {
+    if (candidates[i] && !failedUrlCache.has(candidates[i])) {
+      return i;
+    }
+  }
+  return candidates.length;
+}
+
+/**
+ * React hook 3 trạng thái ('loading' | 'ready' | 'fallback') chống nháy SVG dự phòng:
+ * - Tra RAM cache đồng bộ 0ms -> nếu có sẵn trả ngay 'ready' không chờ 1 khung hình nào!
+ * - Đang tải / đọc IndexedDB -> trả 'loading' để hiển thị hào quang năng lượng mượt mà.
+ * - Chỉ trả 'fallback' khi đã xác nhận toàn bộ nguồn ảnh đều không tồn tại (và ghi nhớ âm tính).
  */
 export function useTransparentSprite(
   candidates: string[],
   options: WhiteBgRemovalOptions = {}
-): { src: string | undefined; isProcessing: boolean; handleError: () => void } {
+): {
+  src: string | undefined;
+  status: SpriteLoadStatus;
+  isProcessing: boolean;
+  isFromCache: boolean;
+  handleError: () => void;
+} {
   const removeInteriorPureWhite = Boolean(options.removeInteriorPureWhite);
   const autoTrim = options.autoTrim !== false;
   const candidatesKey = candidates.join('|');
+  const opts: WhiteBgRemovalOptions = { removeInteriorPureWhite, autoTrim };
 
-  const [idx, setIdx] = useState(0);
-  const [resolvedUrl, setResolvedUrl] = useState<string | undefined>(() => {
-    const first = candidates[0];
-    if (!first) return undefined;
-    return processedUrlCache.get(
-      getCacheKey(first, { removeInteriorPureWhite, autoTrim })
-    );
-  });
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  // Synchronous lookup for instant 0ms RAM hit (zero loading flash!)
+  let syncCachedUrl: string | undefined;
+  for (const url of candidates) {
+    if (!url || failedUrlCache.has(url)) continue;
+    const hit = processedUrlCache.get(getCacheKey(url, opts));
+    if (hit) {
+      syncCachedUrl = hit;
+      break;
+    }
+  }
+
+  const allKnownFailed =
+    !syncCachedUrl &&
+    (candidates.length === 0 || findFirstViableIndex(candidates, 0) >= candidates.length);
+
+  const [state, setState] = useState<{
+    key: string;
+    idx: number;
+    url: string | undefined;
+    status: SpriteLoadStatus;
+    fromCache: boolean;
+  }>(() => ({
+    key: candidatesKey,
+    idx: findFirstViableIndex(candidates, 0),
+    url: syncCachedUrl,
+    status: syncCachedUrl ? 'ready' : allKnownFailed ? 'fallback' : 'loading',
+    fromCache: Boolean(syncCachedUrl),
+  }));
+
+  // Reset synchronously when candidatesKey changes
+  const effectiveIdx =
+    state.key === candidatesKey ? state.idx : findFirstViableIndex(candidates, 0);
+  const currentCandidate = syncCachedUrl ? undefined : candidates[effectiveIdx];
 
   useEffect(() => {
-    setIdx(0);
-  }, [candidatesKey]);
+    if (syncCachedUrl) {
+      setState({
+        key: candidatesKey,
+        idx: 0,
+        url: syncCachedUrl,
+        status: 'ready',
+        fromCache: true,
+      });
+      return;
+    }
 
-  const currentCandidate = candidates[idx];
+    const startIdx = state.key === candidatesKey ? state.idx : findFirstViableIndex(candidates, 0);
+    const targetUrl = candidates[startIdx];
 
-  useEffect(() => {
+    if (!targetUrl) {
+      setState({
+        key: candidatesKey,
+        idx: candidates.length,
+        url: undefined,
+        status: 'fallback',
+        fromCache: false,
+      });
+      return;
+    }
+
     let cancelled = false;
-    if (!currentCandidate) {
-      setResolvedUrl(undefined);
-      setIsProcessing(false);
-      return;
-    }
+    setState({
+      key: candidatesKey,
+      idx: startIdx,
+      url: undefined,
+      status: 'loading',
+      fromCache: false,
+    });
 
-    const opts: WhiteBgRemovalOptions = { removeInteriorPureWhite, autoTrim };
-    const cached = processedUrlCache.get(getCacheKey(currentCandidate, opts));
-    if (cached) {
-      setResolvedUrl(cached);
-      setIsProcessing(false);
-      return;
-    }
-
-    setIsProcessing(true);
-    getTransparentSpriteUrl(currentCandidate, opts).then((cleanUrl) => {
+    getTransparentSpriteUrl(targetUrl, { removeInteriorPureWhite, autoTrim }).then((cleanUrl) => {
       if (cancelled) return;
-      setIsProcessing(false);
       if (cleanUrl) {
-        setResolvedUrl(cleanUrl);
+        setState({
+          key: candidatesKey,
+          idx: startIdx,
+          url: cleanUrl,
+          status: 'ready',
+          fromCache: false,
+        });
       } else {
-        // Current candidate failed to load -> advance to next fallback candidate
-        setIdx((prev) => prev + 1);
+        const nextIdx = findFirstViableIndex(candidates, startIdx + 1);
+        setState({
+          key: candidatesKey,
+          idx: nextIdx,
+          url: undefined,
+          status: nextIdx >= candidates.length ? 'fallback' : 'loading',
+          fromCache: false,
+        });
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [autoTrim, currentCandidate, removeInteriorPureWhite]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidatesKey, currentCandidate, removeInteriorPureWhite, autoTrim, syncCachedUrl]);
+
+  const activeUrl = syncCachedUrl ?? (state.key === candidatesKey ? state.url : undefined);
+  const activeStatus: SpriteLoadStatus = syncCachedUrl
+    ? 'ready'
+    : allKnownFailed
+      ? 'fallback'
+      : state.key === candidatesKey
+        ? state.status
+        : 'loading';
 
   return {
-    src: resolvedUrl,
-    isProcessing,
-    handleError: () => setIdx((prev) => prev + 1),
+    src: activeUrl,
+    status: activeStatus,
+    isProcessing: activeStatus === 'loading',
+    isFromCache: Boolean(syncCachedUrl) || (state.key === candidatesKey && state.fromCache),
+    handleError: () => {
+      const failedUrl = candidates[effectiveIdx];
+      if (failedUrl) failedUrlCache.add(failedUrl);
+      const nextIdx = findFirstViableIndex(candidates, effectiveIdx + 1);
+      setState({
+        key: candidatesKey,
+        idx: nextIdx,
+        url: undefined,
+        status: nextIdx >= candidates.length ? 'fallback' : 'loading',
+        fromCache: false,
+      });
+    },
   };
 }

@@ -7,6 +7,7 @@ import {
 } from '../config/assetsConfig';
 import { MONSTERS } from '../data/monsters';
 import { DriveMediaAsset, RegionId } from '../types/game';
+import { clearAllSpriteCaches, resetFailedImageCache } from './transparentSpriteCache';
 
 export type UiAssetKey = keyof typeof ASSETS_CONFIG.ui;
 export type BackgroundAssetKey = keyof typeof ASSETS_CONFIG.backgrounds;
@@ -17,6 +18,8 @@ export type SpecialAssetKey =
   | 'cutin_boss_tech'
   | 'cutin_boss_ice'
   | 'cutin_boss_cosmos'
+  | 'cutin_boss_volcano'
+  | 'cutin_boss_ocean'
   | 'mascot_dragon'
   | 'mascot_phoenix'
   | 'mascot_tiger'
@@ -25,6 +28,25 @@ export type SpecialAssetKey =
 const DRIVE_ASSETS_CACHE_KEY = 'anime_quiz_drive_media_assets_v2';
 const DRIVE_ASSETS_URL_KEY = 'anime_quiz_drive_assets_url_v1';
 
+export type MissingImageCategory = 'monsters' | 'backgrounds' | 'mascots' | 'ui';
+
+export interface MissingImageItem {
+  category: MissingImageCategory;
+  fileName: string;
+  label: string;
+  regionId?: RegionId;
+  isEvolved?: boolean;
+  hasBuiltInDefault?: boolean;
+}
+
+export interface MissingImageAudit {
+  totalExpected: number;
+  totalPresent: number;
+  totalMissing: number;
+  items: MissingImageItem[];
+  byCategory: Record<MissingImageCategory, MissingImageItem[]>;
+}
+
 export interface DriveAssetStats {
   total: number;
   monsters: number;
@@ -32,6 +54,10 @@ export interface DriveAssetStats {
   ui: number;
   audio: number;
   otherImages: number;
+  expectedMonsters: number;
+  expectedBackgrounds: number;
+  expectedUi: number;
+  expectedAudio: number;
   syncedAt: string | null;
   folderName: string;
 }
@@ -44,22 +70,30 @@ interface StoredDriveAssetsPayload {
 
 /**
  * Tạo chuỗi URL dự phòng cho ảnh lưu trên Google Drive (thư mục chia sẻ công khai):
- * 1. Direct lh3.googleusercontent.com CDN (nhanh nhất, hỗ trợ PNG trong suốt, không bị chặn cookie)
- * 2. Google Drive Thumbnail API kích thước lớn w1600 (dự phòng chắc chắn)
+ * 1. Direct lh3.googleusercontent.com CDN định cỡ thông minh theo ngữ cảnh hiển thị (=w320 / =w768 / =w1600)
+ * 2. Google Drive Thumbnail API cùng kích thước (dự phòng chắc chắn)
  */
-export function buildDriveImageUrls(fileId: string, directUrl?: string): string[] {
+export function buildDriveImageUrls(
+  fileId: string,
+  directUrl?: string,
+  maxWidth = 800
+): string[] {
   const urls: string[] = [];
+  const safeW = Math.max(128, Math.min(1920, Math.round(maxWidth)));
   const cleanDirect = directUrl?.trim();
   if (cleanDirect) {
-    urls.push(cleanDirect.includes('lh3.googleusercontent.com/d/') && !cleanDirect.includes('=')
-      ? `${cleanDirect}=w1600`
-      : cleanDirect);
+    if (cleanDirect.includes('lh3.googleusercontent.com/d/')) {
+      const stripped = cleanDirect.replace(/=[a-zA-Z0-9_-]+$/, '');
+      urls.push(`${stripped}=w${safeW}`);
+    } else {
+      urls.push(cleanDirect);
+    }
   }
   const cleanId = fileId.trim();
   if (cleanId) {
-    const cdn = `https://lh3.googleusercontent.com/d/${cleanId}=w1600`;
+    const cdn = `https://lh3.googleusercontent.com/d/${cleanId}=w${safeW}`;
     if (!urls.includes(cdn)) urls.push(cdn);
-    const thumb = `https://drive.google.com/thumbnail?id=${cleanId}&sz=w1600`;
+    const thumb = `https://drive.google.com/thumbnail?id=${cleanId}&sz=w${safeW}`;
     if (!urls.includes(thumb)) urls.push(thumb);
   }
   return urls;
@@ -147,20 +181,28 @@ const BACKGROUND_ALIASES: Record<string, BackgroundAssetKey> = {
   forest: 'forest',
   bg_cyber: 'cyber',
   bg_tech: 'cyber',
+  bg_city: 'cyber',
   region_cyber: 'cyber',
   region_tech: 'cyber',
+  region_city: 'cyber',
   map_cyber: 'cyber',
   map_tech: 'cyber',
+  map_city: 'cyber',
   cyber: 'cyber',
   tech: 'cyber',
+  city: 'cyber',
   bg_glacier: 'glacier',
   bg_ice: 'glacier',
+  bg_snow: 'glacier',
   region_glacier: 'glacier',
   region_ice: 'glacier',
+  region_snow: 'glacier',
   map_glacier: 'glacier',
   map_ice: 'glacier',
+  map_snow: 'glacier',
   glacier: 'glacier',
   ice: 'glacier',
+  snow: 'glacier',
   bg_temple: 'temple',
   bg_cosmos: 'temple',
   region_temple: 'temple',
@@ -169,6 +211,16 @@ const BACKGROUND_ALIASES: Record<string, BackgroundAssetKey> = {
   map_cosmos: 'temple',
   temple: 'temple',
   cosmos: 'temple',
+  bg_volcano: 'volcano',
+  bg_fire: 'volcano',
+  region_volcano: 'volcano',
+  map_volcano: 'volcano',
+  volcano: 'volcano',
+  bg_ocean: 'ocean',
+  bg_water: 'ocean',
+  region_ocean: 'ocean',
+  map_ocean: 'ocean',
+  ocean: 'ocean',
   bg_shop: 'shop',
   shop: 'shop',
   bg_dex: 'dex',
@@ -226,6 +278,10 @@ const SPECIAL_ALIASES: Record<string, SpecialAssetKey> = {
   cutin_boss_glacier: 'cutin_boss_ice',
   cutin_boss_cosmos: 'cutin_boss_cosmos',
   cutin_boss_temple: 'cutin_boss_cosmos',
+  cutin_boss_volcano: 'cutin_boss_volcano',
+  cutin_boss_fire: 'cutin_boss_volcano',
+  cutin_boss_ocean: 'cutin_boss_ocean',
+  cutin_boss_water: 'cutin_boss_ocean',
   mascot_dragon: 'mascot_dragon',
   dragon_mascot: 'mascot_dragon',
   mascot_phoenix: 'mascot_phoenix',
@@ -241,10 +297,75 @@ const REGION_TO_CUTIN: Record<RegionId, SpecialAssetKey> = {
   cyber: 'cutin_boss_tech',
   glacier: 'cutin_boss_ice',
   temple: 'cutin_boss_cosmos',
+  volcano: 'cutin_boss_volcano',
+  ocean: 'cutin_boss_ocean',
 };
 
 const BGM_KEYS = new Set<string>(Object.keys(ASSETS_CONFIG.audio.bgm));
 const SFX_KEYS = new Set<string>(Object.keys(ASSETS_CONFIG.audio.sfx));
+
+const EXPECTED_BACKGROUND_SLOTS: Array<{
+  key: BackgroundAssetKey;
+  fileName: string;
+  label: string;
+}> = [
+  { key: 'forest', fileName: 'map_forest.png', label: 'Bản đồ & Nền Đảo Rừng Nguyên Sinh' },
+  { key: 'cyber', fileName: 'map_city.png', label: 'Bản đồ & Nền Thành Phố Tân Kỹ Thuật' },
+  { key: 'glacier', fileName: 'map_snow.png', label: 'Bản đồ & Nền Đỉnh Tuyết Vĩnh Cửu' },
+  { key: 'temple', fileName: 'map_cosmos.png', label: 'Bản đồ & Nền Đền Cổ Tinh Không' },
+  { key: 'volcano', fileName: 'map_volcano.png', label: 'Bản đồ & Nền Thung Lũng Hỏa Sơn' },
+  { key: 'ocean', fileName: 'map_ocean.png', label: 'Bản đồ & Nền Vương Quốc Đại Dương' },
+  { key: 'title', fileName: 'title_bg.jpg', label: 'Ảnh nền Màn hình Chính' },
+  { key: 'world_map', fileName: 'world_map.jpg', label: 'Ảnh nền Bản đồ Thế Giới' },
+  { key: 'shop', fileName: 'bg_shop.jpg', label: 'Ảnh nền Cửa Hàng Vật Phẩm' },
+  { key: 'dex', fileName: 'bg_dex.jpg', label: 'Ảnh nền Sổ Tay Tinh Linh' },
+];
+
+const EXPECTED_MASCOT_SLOTS: Array<{
+  key: SpecialAssetKey;
+  fileName: string;
+  label: string;
+}> = [
+  { key: 'mascot_dragon', fileName: 'mascot_dragon.png', label: 'Linh vật Hỏa Long Vương' },
+  { key: 'mascot_phoenix', fileName: 'mascot_phoenix.png', label: 'Linh vật Lam Phượng Hoàng' },
+  { key: 'mascot_tiger', fileName: 'mascot_tiger.png', label: 'Linh vật Lôi Bạch Hổ' },
+  { key: 'mascot_fox', fileName: 'mascot_fox.png', label: 'Linh vật Ngọc Diệp Hồ' },
+];
+
+const EXPECTED_UI_SLOTS: Array<{
+  key: UiAssetKey;
+  fileName: string;
+  label: string;
+}> = [
+  { key: 'trainerAvatar', fileName: 'trainer_avatar.png', label: 'Avatar Huấn Luyện Viên' },
+  { key: 'shopNpc', fileName: 'shop_npc.png', label: 'Chủ Cửa Hàng Hana' },
+  { key: 'captureOrb', fileName: 'item_orb.png', label: 'Cầu Tinh Linh (Cơ bản)' },
+  { key: 'pokeballBasic', fileName: 'item_pokeball_basic.png', label: 'Cầu Thường' },
+  { key: 'pokeballGreat', fileName: 'item_pokeball_great.png', label: 'Cầu Siêu Cấp' },
+  { key: 'pokeballMaster', fileName: 'item_pokeball_master.png', label: 'Cầu Huyền Thoại' },
+  { key: 'itemFiftyFifty', fileName: 'item_fifty_fifty.png', label: 'Trợ giúp 50/50' },
+  { key: 'itemTimeCrystal', fileName: 'item_time_crystal.png', label: 'Tinh Thể Thời Gian' },
+  { key: 'itemTimeFreeze', fileName: 'item_time_freeze.png', label: 'Đóng Băng Thời Gian' },
+  { key: 'itemHintLens', fileName: 'item_hint_lens.png', label: 'Lăng Kính Gợi Ý' },
+  { key: 'itemComboShield', fileName: 'item_combo_shield.png', label: 'Khiên Bảo Vệ Combo' },
+  { key: 'itemDoubleScore', fileName: 'item_double_score.png', label: 'Nhân Đôi Điểm Số' },
+  { key: 'itemStasisNet', fileName: 'item_stasis_net.png', label: 'Lưới Khóa Tinh Linh' },
+];
+
+const EXPECTED_SPECIAL_UI_SLOTS: Array<{
+  key: SpecialAssetKey;
+  fileName: string;
+  label: string;
+}> = [
+  { key: 'logo_game', fileName: 'logo_game.png', label: 'Logo Trò Chơi' },
+  { key: 'orb_ultra', fileName: 'orb_ultra.png', label: 'Cầu Siêu Cấp Ultra' },
+  { key: 'cutin_boss_forest', fileName: 'cutin_boss_forest.png', label: 'Boss Cut-In Đảo Rừng' },
+  { key: 'cutin_boss_tech', fileName: 'cutin_boss_tech.png', label: 'Boss Cut-In Tân Kỹ Thuật' },
+  { key: 'cutin_boss_ice', fileName: 'cutin_boss_ice.png', label: 'Boss Cut-In Đỉnh Tuyết' },
+  { key: 'cutin_boss_cosmos', fileName: 'cutin_boss_cosmos.png', label: 'Boss Cut-In Tinh Không' },
+  { key: 'cutin_boss_volcano', fileName: 'cutin_boss_volcano.png', label: 'Boss Cut-In Hỏa Sơn' },
+  { key: 'cutin_boss_ocean', fileName: 'cutin_boss_ocean.png', label: 'Boss Cut-In Đại Dương' },
+];
 
 function isImageAsset(asset: DriveMediaAsset): boolean {
   const mime = (asset.mimeType || '').toLowerCase();
@@ -335,6 +456,7 @@ class DriveAssetStore {
   }
 
   public updateAssets(assets: DriveMediaAsset[], folderName: string, syncedAt: string) {
+    resetFailedImageCache();
     this.rebuildIndex(assets, folderName, syncedAt);
     try {
       const payload: StoredDriveAssetsPayload = {
@@ -350,6 +472,7 @@ class DriveAssetStore {
   }
 
   public clearAssets() {
+    void clearAllSpriteCaches();
     this.rebuildIndex([], '', null);
     try {
       window.localStorage.removeItem(DRIVE_ASSETS_CACHE_KEY);
@@ -421,36 +544,80 @@ class DriveAssetStore {
     }
   }
 
-  public getMonsterCandidates(id: string, evolved = false): string[] {
+  public getMonsterCandidates(
+    id: string,
+    evolved = false,
+    size: 'thumb' | 'sprite' = 'sprite'
+  ): string[] {
     const localUrl = ASSETS_CONFIG.monsters.getSprite(id, evolved);
     const lookupKey = evolved ? `${id.toLowerCase()}_evo` : id.toLowerCase();
     const asset = this.monsterMap.get(lookupKey);
     if (!asset) return [localUrl];
-    return [...buildDriveImageUrls(asset.fileId, asset.directUrl), localUrl];
+    const maxWidth = size === 'thumb' ? 320 : 768;
+    return [...buildDriveImageUrls(asset.fileId, asset.directUrl, maxWidth), localUrl];
   }
 
-  public getBackgroundCandidates(bgKey: BackgroundAssetKey): string[] {
-    const localUrl = ASSETS_CONFIG.backgrounds[bgKey];
+  public hasMonsterOnDrive(id: string, evolved = false): boolean {
+    const lookupKey = evolved ? `${id.toLowerCase()}_evo` : id.toLowerCase();
+    return this.monsterMap.has(lookupKey);
+  }
+
+  public getBundledDefaultBackground(bgKey: BackgroundAssetKey): string | undefined {
+    return (
+      ASSETS_CONFIG.defaultMapImages as Partial<Record<BackgroundAssetKey, string>>
+    )[bgKey];
+  }
+
+  public getBackgroundCandidates(
+    bgKey: BackgroundAssetKey,
+    size: 'card' | 'full' = 'full'
+  ): string[] {
+    const urls: string[] = [];
     const asset = this.backgroundMap.get(bgKey);
-    if (!asset) return [localUrl];
-    return [...buildDriveImageUrls(asset.fileId, asset.directUrl), localUrl];
+    const maxWidth = size === 'card' ? 800 : 1600;
+    if (asset) {
+      urls.push(...buildDriveImageUrls(asset.fileId, asset.directUrl, maxWidth));
+    }
+    const bundledDefault = this.getBundledDefaultBackground(bgKey);
+    if (bundledDefault) {
+      // Ưu tiên ảnh Anime tích hợp sẵn ngay sau Drive để tránh gọi 404 vô ích qua đường dẫn tĩnh
+      if (!urls.includes(bundledDefault)) urls.push(bundledDefault);
+      return urls;
+    }
+    const mapPath = (ASSETS_CONFIG.maps as Partial<Record<BackgroundAssetKey, string>>)[bgKey];
+    if (mapPath && !urls.includes(mapPath)) {
+      urls.push(mapPath);
+    }
+    const legacyLocalUrl = ASSETS_CONFIG.backgrounds[bgKey];
+    if (legacyLocalUrl && !urls.includes(legacyLocalUrl)) {
+      urls.push(legacyLocalUrl);
+    }
+    return urls;
   }
 
-  public getUiCandidates(uiKey: UiAssetKey): string[] {
+  public getUiCandidates(
+    uiKey: UiAssetKey,
+    size: 'icon' | 'portrait' = 'icon'
+  ): string[] {
     const localUrl = ASSETS_CONFIG.ui[uiKey];
     const asset = this.uiMap.get(uiKey);
     if (!asset) return [localUrl];
-    return [...buildDriveImageUrls(asset.fileId, asset.directUrl), localUrl];
+    const maxWidth = size === 'portrait' ? 768 : 320;
+    return [...buildDriveImageUrls(asset.fileId, asset.directUrl, maxWidth), localUrl];
   }
 
-  public getSpecialCandidates(specialKey: SpecialAssetKey): string[] {
+  public getSpecialCandidates(
+    specialKey: SpecialAssetKey,
+    size: 'icon' | 'sprite' | 'banner' = 'sprite'
+  ): string[] {
     const asset = this.specialMap.get(specialKey);
     if (!asset) return [];
-    return buildDriveImageUrls(asset.fileId, asset.directUrl);
+    const maxWidth = size === 'icon' ? 320 : size === 'banner' ? 1024 : 768;
+    return buildDriveImageUrls(asset.fileId, asset.directUrl, maxWidth);
   }
 
   public getBossCutInCandidates(regionId: RegionId): string[] {
-    return this.getSpecialCandidates(REGION_TO_CUTIN[regionId]);
+    return this.getSpecialCandidates(REGION_TO_CUTIN[regionId], 'banner');
   }
 
   public getBgmUrl(track: BgmTrackKey): { url: string; isExternal: boolean } {
@@ -534,8 +701,112 @@ class DriveAssetStore {
       ui: this.uiMap.size + this.specialMap.size,
       audio: this.bgmMap.size + this.sfxMap.size,
       otherImages,
+      expectedMonsters: MONSTERS.length * 2,
+      expectedBackgrounds: EXPECTED_BACKGROUND_SLOTS.length,
+      expectedUi:
+        EXPECTED_UI_SLOTS.length + EXPECTED_SPECIAL_UI_SLOTS.length + EXPECTED_MASCOT_SLOTS.length,
+      expectedAudio: BGM_KEYS.size + SFX_KEYS.size,
       syncedAt: this.syncedAt,
       folderName: this.folderName,
+    };
+  }
+
+  public getMissingImageAudit(): MissingImageAudit {
+    const byCategory: Record<MissingImageCategory, MissingImageItem[]> = {
+      monsters: [],
+      backgrounds: [],
+      mascots: [],
+      ui: [],
+    };
+
+    for (const monster of MONSTERS) {
+      const baseKey = monster.id.toLowerCase();
+      if (!this.monsterMap.has(baseKey)) {
+        byCategory.monsters.push({
+          category: 'monsters',
+          fileName: `${monster.id}.png`,
+          label: monster.name,
+          regionId: monster.regionId,
+          isEvolved: false,
+        });
+      }
+      const evoKey = `${baseKey}_evo`;
+      if (!this.monsterMap.has(evoKey)) {
+        byCategory.monsters.push({
+          category: 'monsters',
+          fileName: `${monster.id}_evo.png`,
+          label: `${monster.evolvedName} (Tiến hóa)`,
+          regionId: monster.regionId,
+          isEvolved: true,
+        });
+      }
+    }
+
+    const defaultMaps = ASSETS_CONFIG.defaultMapImages as Partial<Record<BackgroundAssetKey, string>>;
+    for (const slot of EXPECTED_BACKGROUND_SLOTS) {
+      if (!this.backgroundMap.has(slot.key)) {
+        byCategory.backgrounds.push({
+          category: 'backgrounds',
+          fileName: slot.fileName,
+          label: slot.label,
+          hasBuiltInDefault: Boolean(defaultMaps[slot.key]),
+        });
+      }
+    }
+
+    for (const slot of EXPECTED_MASCOT_SLOTS) {
+      if (!this.specialMap.has(slot.key)) {
+        byCategory.mascots.push({
+          category: 'mascots',
+          fileName: slot.fileName,
+          label: slot.label,
+        });
+      }
+    }
+
+    for (const slot of EXPECTED_UI_SLOTS) {
+      if (!this.uiMap.has(slot.key)) {
+        byCategory.ui.push({
+          category: 'ui',
+          fileName: slot.fileName,
+          label: slot.label,
+        });
+      }
+    }
+
+    for (const slot of EXPECTED_SPECIAL_UI_SLOTS) {
+      if (!this.specialMap.has(slot.key)) {
+        byCategory.ui.push({
+          category: 'ui',
+          fileName: slot.fileName,
+          label: slot.label,
+        });
+      }
+    }
+
+    const items: MissingImageItem[] = [
+      ...byCategory.monsters,
+      ...byCategory.backgrounds,
+      ...byCategory.mascots,
+      ...byCategory.ui,
+    ];
+
+    const totalExpected =
+      MONSTERS.length * 2 +
+      EXPECTED_BACKGROUND_SLOTS.length +
+      EXPECTED_MASCOT_SLOTS.length +
+      EXPECTED_UI_SLOTS.length +
+      EXPECTED_SPECIAL_UI_SLOTS.length;
+
+    const totalMissing = items.length;
+    const totalPresent = Math.max(0, totalExpected - totalMissing);
+
+    return {
+      totalExpected,
+      totalPresent,
+      totalMissing,
+      items,
+      byCategory,
     };
   }
 }

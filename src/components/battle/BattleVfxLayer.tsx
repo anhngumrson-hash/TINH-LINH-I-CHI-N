@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { driveAssetStore, useDriveAssetsVersion } from '../../services/driveAssetStore';
-import { BattlePhase, ELEMENT_META, Monster } from '../../types/game';
+import { BattlePhase, ELEMENT_META, ElementType, Monster } from '../../types/game';
 import { ScoreBreakdown } from '../../utils/scoringEngine';
 
 export interface FloatingRewardItem {
@@ -124,6 +124,8 @@ export const CircularEnergyTimer: React.FC<CircularTimerProps> = ({
 interface BattleVfxLayerProps {
   phase: BattlePhase;
   monster: Monster;
+  attackElement?: ElementType;
+  hasPassage?: boolean;
   urgent: boolean;
   itemCutInText: string | null;
   showSlashFx: boolean;
@@ -161,6 +163,58 @@ const SHATTER_SHARDS = Array.from({ length: 14 }, (_, i) => {
   };
 });
 
+// Pre-computed Fire (Hệ Hỏa) attack particles: 32 glowing embers + 10 radial flame petals
+const FIRE_ATTACK_EMBERS = Array.from({ length: 32 }, (_, i) => {
+  const angle = (i / 32) * Math.PI * 2 + (i % 4) * 0.11;
+  const dist = 72 + (i % 5) * 42;
+  const palette = ['#ffffff', '#fef08a', '#facc15', '#fb923c', '#f97316', '#ef4444'];
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * dist)}px`,
+    ty: `${Math.round(Math.sin(angle) * dist * 0.78 - 14)}px`,
+    color: palette[i % palette.length],
+    size: i % 4 === 0 ? 15 : i % 3 === 0 ? 11 : 7,
+    isDiamond: i % 2 === 0,
+    delay: `${(i % 6) * 26}ms`,
+    dur: `${0.62 + (i % 4) * 0.12}s`,
+  };
+});
+
+const FIRE_FLAME_PETALS = Array.from({ length: 10 }, (_, i) => ({
+  id: i,
+  angle: `${i * 36 + (i % 2 === 0 ? 0 : 12)}deg`,
+  width: i % 2 === 0 ? 22 : 16,
+  height: i % 2 === 0 ? 52 : 38,
+  delay: `${(i % 4) * 32}ms`,
+  dur: `${0.52 + (i % 3) * 0.1}s`,
+}));
+
+// Pre-computed Water (Hệ Thủy) attack particles: 28 ballistic droplets + 14 specular pearl bubbles
+const WATER_ATTACK_DROPLETS = Array.from({ length: 28 }, (_, i) => {
+  const angle = -Math.PI * 0.92 + (i / 27) * Math.PI * 1.84;
+  const dist = 78 + (i % 5) * 38;
+  const palette = ['#ffffff', '#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9'];
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * dist)}px`,
+    ty: `${Math.round(Math.sin(angle) * dist * 0.85 - 24)}px`,
+    rot: `${Math.round((angle * 180) / Math.PI + 90)}deg`,
+    color: palette[i % palette.length],
+    width: i % 3 === 0 ? 11 : 8,
+    height: i % 3 === 0 ? 18 : 13,
+    delay: `${(i % 6) * 24}ms`,
+    dur: `${0.66 + (i % 4) * 0.11}s`,
+  };
+});
+
+const WATER_ATTACK_BUBBLES = Array.from({ length: 14 }, (_, i) => ({
+  id: i,
+  bx: `${Math.round(((i % 7) - 3) * 44 + (i % 2 === 0 ? 12 : -12))}px`,
+  size: 12 + (i % 4) * 8,
+  delay: `${(i % 5) * 48}ms`,
+  dur: `${0.85 + (i % 3) * 0.18}s`,
+}));
+
 const REWARD_TONE_CLASS: Record<FloatingRewardItem['tone'], string> = {
   gold: 'text-amber-300 drop-shadow-[0_3px_14px_rgba(251,191,36,0.9)]',
   combo: 'text-orange-400 drop-shadow-[0_3px_16px_rgba(249,115,22,0.95)]',
@@ -171,6 +225,8 @@ const REWARD_TONE_CLASS: Record<FloatingRewardItem['tone'], string> = {
 export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
   phase,
   monster,
+  attackElement,
+  hasPassage = false,
   urgent,
   itemCutInText,
   showSlashFx,
@@ -179,6 +235,12 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
   scoreBreakdown = null,
 }) => {
   const elMeta = ELEMENT_META[monster.element];
+  const resolvedElement: ElementType = attackElement ?? monster.element;
+  const isElementalAttackPhase =
+    phase === 'ANSWER_RIGHT' || phase === 'IMPACT' || phase === 'SHIELD_BREAK';
+  const targetLeftClass = hasPassage ? 'left-[78%]' : 'left-[71%]';
+  const targetTopClass = hasPassage ? 'top-[32%]' : 'top-[35%]';
+
   const driveAssetsVersion = useDriveAssetsVersion();
   const cutInCandidates = driveAssetStore.getBossCutInCandidates(monster.regionId);
   const cutInKey = `${driveAssetsVersion}:${monster.regionId}:${cutInCandidates.join('|')}`;
@@ -332,6 +394,169 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
         </div>
       )}
 
+      {/* 5c. Elemental Fire (Hệ Hỏa) & Water (Hệ Thủy) High-Impact Attack Particle Bursts */}
+      {isElementalAttackPhase && resolvedElement === 'fire' && (
+        <div
+          key={`fire-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          {/* Radiant Core Inferno Glow */}
+          <div
+            className="animate-fire-ring absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(254,240,138,0.95) 0%, rgba(249,115,22,0.78) 46%, rgba(220,38,38,0) 76%)',
+            }}
+          />
+          {/* Dual Scorching Shockwave Rings */}
+          <div
+            className="animate-fire-ring absolute -left-20 -top-20 h-40 w-40 rounded-full border-[5px] border-amber-300 shadow-[0_0_42px_rgba(249,115,22,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          <div
+            className="animate-fire-ring absolute -left-16 -top-16 h-32 w-32 rounded-full border-[4px] border-orange-500/90 shadow-[0_0_32px_rgba(239,68,68,0.9)]"
+            style={{ '--ring-delay': '75ms' } as React.CSSProperties}
+          />
+          {/* 10 Blazing Teardrop Flame Petals */}
+          {FIRE_FLAME_PETALS.map((fl) => (
+            <span
+              key={`flame-${fl.id}`}
+              className="absolute block"
+              style={
+                {
+                  left: -fl.width / 2,
+                  top: -fl.height / 2,
+                  width: fl.width,
+                  height: fl.height,
+                  borderRadius: '50% 50% 50% 50% / 68% 68% 32% 32%',
+                  background:
+                    'linear-gradient(180deg, #ffffff 0%, #fef08a 28%, #f97316 68%, #dc2626 100%)',
+                  boxShadow: '0 0 20px rgba(249, 115, 22, 0.95)',
+                  '--angle': fl.angle,
+                  animation: `fireTongueFlare ${fl.dur} cubic-bezier(0.16, 1, 0.3, 1) ${fl.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+          {/* 32 Rising Magma Embers & Diamond Fire Sparks */}
+          {FIRE_ATTACK_EMBERS.map((em) => (
+            <span
+              key={`ember-${em.id}`}
+              className={`absolute block ${em.isDiamond ? 'rotate-45 rounded-[2px]' : 'rounded-full'}`}
+              style={
+                {
+                  width: em.size,
+                  height: em.size,
+                  backgroundColor: em.color,
+                  boxShadow: `0 0 ${em.size + 8}px ${em.color}`,
+                  '--tx': em.tx,
+                  '--ty': em.ty,
+                  animation: `fireEmberBurst ${em.dur} cubic-bezier(0.16, 1, 0.3, 1) ${em.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {isElementalAttackPhase && resolvedElement === 'water' && (
+        <div
+          key={`water-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          {/* Radiant Aqua Impact Core */}
+          <div
+            className="animate-water-ripple absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(224,242,254,0.95) 0%, rgba(56,189,248,0.75) 48%, rgba(14,165,233,0) 76%)',
+            }}
+          />
+          {/* Concentric Hydro Ripple Shockwaves */}
+          <div
+            className="animate-water-ripple absolute -left-24 -top-20 h-40 w-48 rounded-full border-[5px] border-cyan-200 shadow-[0_0_40px_rgba(56,189,248,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          <div
+            className="animate-water-ripple absolute -left-20 -top-16 h-32 w-40 rounded-full border-[4px] border-sky-400/90 shadow-[0_0_30px_rgba(14,165,233,0.9)]"
+            style={{ '--ring-delay': '90ms' } as React.CSSProperties}
+          />
+          {/* Twin Anime Hydro Splash Wave Crests */}
+          <svg
+            viewBox="0 0 120 80"
+            className="animate-water-wave absolute -left-28 -top-12 h-24 w-32 drop-shadow-[0_0_16px_rgba(56,189,248,0.9)]"
+            style={{ '--wx': '-26px' } as React.CSSProperties}
+          >
+            <path
+              d="M110 66 Q56 62 24 22 Q48 16 74 34 Q46 6 12 10 Q28 56 108 74 Z"
+              fill="url(#waterWaveGradL)"
+            />
+            <defs>
+              <linearGradient id="waterWaveGradL" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="48%" stopColor="#7dd3fc" />
+                <stop offset="100%" stopColor="#0284c7" />
+              </linearGradient>
+            </defs>
+          </svg>
+          <svg
+            viewBox="0 0 120 80"
+            className="animate-water-wave absolute -right-28 -top-12 h-24 w-32 drop-shadow-[0_0_16px_rgba(56,189,248,0.9)]"
+            style={{ '--wx': '26px' } as React.CSSProperties}
+          >
+            <path
+              d="M10 66 Q64 62 96 22 Q72 16 46 34 Q74 6 108 10 Q92 56 12 74 Z"
+              fill="url(#waterWaveGradR)"
+            />
+            <defs>
+              <linearGradient id="waterWaveGradR" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="48%" stopColor="#7dd3fc" />
+                <stop offset="100%" stopColor="#0284c7" />
+              </linearGradient>
+            </defs>
+          </svg>
+          {/* 28 Ballistic Water Splash Droplets */}
+          {WATER_ATTACK_DROPLETS.map((dr) => (
+            <span
+              key={`drop-${dr.id}`}
+              className="absolute block"
+              style={
+                {
+                  width: dr.width,
+                  height: dr.height,
+                  borderRadius: '50% 50% 50% 50% / 72% 72% 28% 28%',
+                  background: `linear-gradient(180deg, #ffffff 0%, ${dr.color} 55%, #0284c7 100%)`,
+                  boxShadow: `0 0 14px ${dr.color}`,
+                  '--tx': dr.tx,
+                  '--ty': dr.ty,
+                  '--rot': dr.rot,
+                  animation: `waterDropletArc ${dr.dur} cubic-bezier(0.22, 0.85, 0.36, 1) ${dr.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+          {/* 14 Specular Crystal Pearl Bubbles */}
+          {WATER_ATTACK_BUBBLES.map((bb) => (
+            <span
+              key={`bubble-${bb.id}`}
+              className="absolute block rounded-full border-2 border-cyan-100/90"
+              style={
+                {
+                  width: bb.size,
+                  height: bb.size,
+                  background:
+                    'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.95) 0%, rgba(125,211,252,0.32) 45%, rgba(14,165,233,0.18) 100%)',
+                  boxShadow: '0 0 14px rgba(125, 211, 252, 0.85)',
+                  '--bx': bb.bx,
+                  animation: `waterBubbleRise ${bb.dur} ease-out ${bb.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
       {/* 6. Shield Shatter Burst + Hit Flash */}
       {phase === 'SHIELD_BREAK' && (
         <>
@@ -370,26 +595,34 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
         </div>
       )}
 
-      {/* 9. Beat 6: Capture Success Staggered Star & Spark Fireworks (Joy & Delight) */}
+      {/* 9. Beat 6: Capture Success Staggered Star & Elemental Fireworks (Joy & Delight) */}
       {phase === 'CAPTURE_SUCCESS' && (
-        <div className="absolute left-1/2 top-[30%] -translate-x-1/2 -translate-y-1/2">
-          {FIREWORK_SPARKS.map((sp) => (
-            <span
-              key={sp.id}
-              className={`absolute block ${sp.isStar ? 'rotate-45 rounded-[2px]' : 'rounded-full'}`}
-              style={
-                {
-                  width: sp.size,
-                  height: sp.size,
-                  backgroundColor: sp.color,
-                  boxShadow: `0 0 18px ${sp.color}`,
-                  '--tx': sp.tx,
-                  '--ty': sp.ty,
-                  animation: `fireworkBurst ${sp.dur} cubic-bezier(0.34, 1.56, 0.64, 1) ${sp.delay} forwards`,
-                } as React.CSSProperties
-              }
-            />
-          ))}
+        <div className={`absolute ${targetLeftClass} ${targetTopClass} -translate-x-1/2 -translate-y-1/2`}>
+          {FIREWORK_SPARKS.map((sp) => {
+            const sparkColor =
+              resolvedElement === 'fire'
+                ? ['#ffffff', '#fef08a', '#facc15', '#fb923c', '#f97316', '#ef4444'][sp.id % 6]
+                : resolvedElement === 'water'
+                  ? ['#ffffff', '#e0f2fe', '#bae6fd', '#67e8f9', '#38bdf8', '#0ea5e9'][sp.id % 6]
+                  : sp.color;
+            return (
+              <span
+                key={sp.id}
+                className={`absolute block ${sp.isStar ? 'rotate-45 rounded-[2px]' : 'rounded-full'}`}
+                style={
+                  {
+                    width: sp.size,
+                    height: sp.size,
+                    backgroundColor: sparkColor,
+                    boxShadow: `0 0 18px ${sparkColor}`,
+                    '--tx': sp.tx,
+                    '--ty': sp.ty,
+                    animation: `fireworkBurst ${sp.dur} cubic-bezier(0.34, 1.56, 0.64, 1) ${sp.delay} forwards`,
+                  } as React.CSSProperties
+                }
+              />
+            );
+          })}
         </div>
       )}
 

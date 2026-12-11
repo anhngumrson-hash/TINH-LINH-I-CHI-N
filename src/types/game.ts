@@ -1,8 +1,8 @@
 import type { TeamMascotId } from '../config/assetsConfig';
 
-export type ElementType = 'grass' | 'electric' | 'ice' | 'fire' | 'cosmic';
+export type ElementType = 'grass' | 'electric' | 'ice' | 'fire' | 'cosmic' | 'water';
 
-export type RegionId = 'forest' | 'cyber' | 'glacier' | 'temple';
+export type RegionId = 'forest' | 'cyber' | 'glacier' | 'temple' | 'volcano' | 'ocean';
 
 export type Rarity = 'common' | 'rare' | 'legendary';
 
@@ -40,8 +40,14 @@ export interface RegionInfo {
   accentColor: string;
   secondaryColor: string;
   glowRgba: string;
-  bgKey: 'forest' | 'cyber' | 'glacier' | 'temple';
-  bgmTrack: 'battle_forest' | 'battle_cyber' | 'battle_glacier' | 'battle_temple';
+  bgKey: 'forest' | 'cyber' | 'glacier' | 'temple' | 'volcano' | 'ocean';
+  bgmTrack:
+    | 'battle_forest'
+    | 'battle_cyber'
+    | 'battle_glacier'
+    | 'battle_temple'
+    | 'battle_volcano'
+    | 'battle_ocean';
 }
 
 export interface Monster {
@@ -286,15 +292,15 @@ export const ELEMENT_META: Record<
 > = {
   grass: {
     label: 'Hệ Thảo',
-    color: '#10B981',
-    glow: 'rgba(16, 185, 129, 0.45)',
+    color: '#22C55E',
+    glow: 'rgba(34, 197, 94, 0.45)',
     border: 'border-emerald-400/60',
     text: 'text-emerald-300',
   },
   electric: {
     label: 'Hệ Lôi',
-    color: '#FACC15',
-    glow: 'rgba(250, 204, 21, 0.45)',
+    color: '#EAB308',
+    glow: 'rgba(234, 179, 8, 0.45)',
     border: 'border-amber-300/60',
     text: 'text-amber-300',
   },
@@ -306,9 +312,9 @@ export const ELEMENT_META: Record<
     text: 'text-sky-300',
   },
   fire: {
-    label: 'Hệ Lửa',
+    label: 'Hệ Hỏa',
     color: '#F97316',
-    glow: 'rgba(249, 115, 22, 0.48)',
+    glow: 'rgba(249, 115, 22, 0.5)',
     border: 'border-orange-400/60',
     text: 'text-orange-300',
   },
@@ -318,6 +324,13 @@ export const ELEMENT_META: Record<
     glow: 'rgba(168, 85, 247, 0.5)',
     border: 'border-violet-400/60',
     text: 'text-violet-300',
+  },
+  water: {
+    label: 'Hệ Thủy',
+    color: '#0EA5E9',
+    glow: 'rgba(14, 165, 233, 0.5)',
+    border: 'border-sky-400/60',
+    text: 'text-sky-300',
   },
 };
 

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Coins, Sparkles, Star } from 'lucide-react';
 import { MONSTERS } from '../../data/monsters';
 import { REGION_MAP, REGIONS } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
+import { imagePreloader } from '../../services/imagePreloader';
 import { ELEMENT_META, Monster, RARITY_META, RegionId, SaveData } from '../../types/game';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
@@ -47,6 +48,14 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
 
   const totalCaptured = Object.keys(save.captured).length;
   const totalEvolved = Object.values(save.captured).filter((r) => r.evolved).length;
+
+  useEffect(() => {
+    imagePreloader.preloadRegion(regionFilter);
+  }, [regionFilter]);
+
+  useEffect(() => {
+    imagePreloader.preloadMonster(selectedMonster.id, true);
+  }, [selectedMonster.id]);
 
   const handleEvolve = () => {
     if (!canEvolve) return;
@@ -113,10 +122,10 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
 
           {/* 2-Column Dex Workspace */}
           <div className="grid flex-1 grid-cols-12 gap-5 min-h-0">
-            {/* Left 7 Cols: 4 Region Tabs + 3x3 Monster Cards Grid */}
+            {/* Left 7 Cols: 6 Region/Element Tabs + 3x3 Monster Cards Grid */}
             <div className="col-span-7 flex flex-col gap-3 min-h-0">
-              {/* 4 Region Tabs */}
-              <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-950/75 p-1.5 border border-slate-700/60 shrink-0">
+              {/* 6 Region / Element Tabs */}
+              <div className="grid grid-cols-6 gap-1 rounded-xl bg-slate-950/75 p-1.5 border border-slate-700/60 shrink-0">
                 {REGIONS.map((r) => {
                   const regionMonsters = MONSTERS.filter((m) => m.regionId === r.id);
                   const caughtInRegion = regionMonsters.filter((m) => Boolean(save.captured[m.id])).length;
@@ -138,15 +147,15 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                             }
                           : undefined
                       }
-                      className={`rounded-lg px-2.5 py-2 text-xs xl:text-sm font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      className={`rounded-lg px-1.5 py-2 text-[11px] xl:text-xs font-extrabold transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
                         active
                           ? 'text-slate-950'
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
-                      <span>{r.elementLabel}</span>
+                      <span className="truncate max-w-full">{r.elementLabel}</span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-black tabular-nums ${
                           active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
                         }`}
                       >
@@ -195,6 +204,7 @@ export const MonsterDexScreen: React.FC<MonsterDexScreenProps> = ({
                         evolved={evo}
                         silhouette={!caught}
                         showAura={caught}
+                        size="thumb"
                         className="h-20 w-20 xl:h-24 xl:w-24"
                       />
                       <div className="w-full text-xs xl:text-sm font-bold text-white leading-tight">

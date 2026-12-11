@@ -344,7 +344,7 @@ export const PartySetupScreen: React.FC<PartySetupScreenProps> = ({
             </div>
 
             {/* Region Selector */}
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
               <Map className="h-4 w-4 text-sky-400 shrink-0" />
               <button
                 type="button"
@@ -352,13 +352,13 @@ export const PartySetupScreen: React.FC<PartySetupScreenProps> = ({
                   audioEngine.playSfx('click');
                   setRegionMode('all');
                 }}
-                className={`rounded-md border px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`rounded-md border px-2 py-1.5 text-[11px] xl:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   regionMode === 'all'
                     ? 'bg-sky-500 text-slate-950 border-sky-200'
                     : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:border-sky-400/60'
                 }`}
               >
-                Cả 4 Vùng
+                Cả 6 Vùng
               </button>
               {REGIONS.map((r) => {
                 const active = regionMode === r.id;
@@ -370,7 +370,7 @@ export const PartySetupScreen: React.FC<PartySetupScreenProps> = ({
                       audioEngine.playSfx('click');
                       setRegionMode(r.id);
                     }}
-                    className={`rounded-md border px-2.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    className={`rounded-md border px-2 py-1.5 text-[11px] xl:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-slate-800 text-white border-sky-300'
                         : 'bg-slate-900/75 text-slate-300 border-slate-700/70 hover:bg-slate-800'

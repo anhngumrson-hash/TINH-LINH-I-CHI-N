@@ -22,6 +22,7 @@ import { getQuestionOptions, getSelectionKey } from '../../data/questions';
 import { REGION_MAP } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
 import { driveAssetStore } from '../../services/driveAssetStore';
+import { imagePreloader } from '../../services/imagePreloader';
 import {
   listeningAudioService,
   ListeningPlaybackState,
@@ -712,8 +713,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     schedule,
   ]);
 
-  // Trigger initial encounter on mount
+  // Trigger initial encounter & immediately warm all sprites/cut-in for this battle region
   useEffect(() => {
+    imagePreloader.preloadRegion(regionId);
     startEncounter();
     return () => clearScheduledTimers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1621,6 +1623,16 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const activePartyMascot = activePartyTeam
     ? getTeamMascot(activePartyTeam.mascotId)
     : null;
+  const activeAttackElement =
+    monster.element === 'fire' || activeRegionInfo.id === 'volcano'
+      ? ('fire' as const)
+      : monster.element === 'water' || activeRegionInfo.id === 'ocean'
+        ? ('water' as const)
+        : activePartyMascot?.id === 'dragon'
+          ? ('fire' as const)
+          : activePartyMascot?.id === 'phoenix'
+            ? ('water' as const)
+            : monster.element;
   const isLeftPedestalCelebrating =
     phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK' || phase === 'CAPTURE_SUCCESS';
   const isLeftPedestalDazed = phase === 'ANSWER_WRONG' || phase === 'ORB_SHATTER';
@@ -1642,6 +1654,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         <BattleVfxLayer
           phase={phase}
           monster={monster}
+          attackElement={activeAttackElement}
+          hasPassage={hasPassage}
           urgent={isUrgent}
           itemCutInText={itemCutInText}
           showSlashFx={showSlashFx}
@@ -1957,9 +1971,24 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
             {/* Elemental Energy Beam from Left Mascot Pedestal -> Right Wild Monster on Correct Answer */}
             {(phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK') && (() => {
-              const beamColor = activePartyMascot ? activePartyMascot.primaryColor : '#38bdf8';
+              const beamColor =
+                activeAttackElement === 'fire'
+                  ? '#f97316'
+                  : activeAttackElement === 'water'
+                    ? '#0ea5e9'
+                    : activePartyMascot
+                      ? activePartyMascot.primaryColor
+                      : '#38bdf8';
+              const beamAccent =
+                activeAttackElement === 'fire'
+                  ? '#fde047'
+                  : activeAttackElement === 'water'
+                    ? '#bae6fd'
+                    : '#ffffff';
               const beamStartX = hasPassage ? 560 : 210;
               const beamEndX = hasPassage ? 780 : 760;
+              const midX1 = beamStartX + (beamEndX - beamStartX) * 0.35;
+              const midX2 = beamStartX + (beamEndX - beamStartX) * 0.7;
               return (
                 <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
                   <svg
@@ -1986,11 +2015,33 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         x2={beamEndX}
                         y2="210"
                         stroke={beamColor}
-                        strokeWidth="24"
+                        strokeWidth={activeAttackElement === 'fire' || activeAttackElement === 'water' ? '30' : '24'}
                         strokeLinecap="round"
-                        opacity="0.55"
+                        opacity="0.62"
                         filter="url(#mascotBeamGlow)"
                       />
+                      {/* Spiraling Elemental Ribbon along Beam for Fire & Water */}
+                      {(activeAttackElement === 'fire' || activeAttackElement === 'water') && (
+                        <>
+                          <path
+                            d={`M ${beamStartX} 230 Q ${midX1} 175 ${midX2} 252 T ${beamEndX} 210`}
+                            fill="none"
+                            stroke={beamAccent}
+                            strokeWidth="7"
+                            strokeLinecap="round"
+                            opacity="0.9"
+                            filter="url(#mascotBeamGlow)"
+                          />
+                          <path
+                            d={`M ${beamStartX} 230 Q ${midX1} 268 ${midX2} 176 T ${beamEndX} 210`}
+                            fill="none"
+                            stroke={beamColor}
+                            strokeWidth="6"
+                            strokeLinecap="round"
+                            opacity="0.85"
+                          />
+                        </>
+                      )}
                       <line
                         x1={beamStartX}
                         y1="230"
@@ -2004,10 +2055,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       <circle
                         cx={beamEndX}
                         cy="210"
-                        r="32"
+                        r={activeAttackElement === 'fire' || activeAttackElement === 'water' ? '44' : '32'}
                         fill={beamColor}
-                        opacity="0.72"
+                        opacity="0.78"
                         filter="url(#mascotBeamGlow)"
+                      />
+                      <circle
+                        cx={beamEndX}
+                        cy="210"
+                        r="18"
+                        fill={beamAccent}
+                        opacity="0.95"
                       />
                     </g>
                   </svg>
@@ -2302,6 +2360,46 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         <div className="animate-shield-lag pointer-events-none absolute -inset-3 rounded-full border-2 border-amber-300/85 bg-amber-400/10 shadow-[0_0_28px_rgba(250,204,21,0.45)]" />
                       )}
 
+                      {/* Ambient Rising Embers (Hệ Hỏa) & Luminous Bubbles (Hệ Thủy) around Monster */}
+                      {(monster.element === 'fire' || monster.element === 'water') && (
+                        <div className="pointer-events-none absolute -inset-4 z-20 overflow-visible">
+                          {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
+                            const leftPct = 10 + ((idx * 13) % 82);
+                            const bottomPct = 8 + (idx % 3) * 16;
+                            const isFire = monster.element === 'fire';
+                            return (
+                              <span
+                                key={`amb-${idx}`}
+                                className={`absolute block ${
+                                  isFire
+                                    ? 'animate-ambient-ember rounded-full'
+                                    : 'animate-ambient-bubble rounded-full border border-cyan-100/80'
+                                }`}
+                                style={
+                                  {
+                                    left: `${leftPct}%`,
+                                    bottom: `${bottomPct}%`,
+                                    width: isFire ? (idx % 2 === 0 ? 7 : 5) : 7 + (idx % 3) * 4,
+                                    height: isFire ? (idx % 2 === 0 ? 7 : 5) : 7 + (idx % 3) * 4,
+                                    background: isFire
+                                      ? idx % 2 === 0
+                                        ? '#fde047'
+                                        : '#fb923c'
+                                      : 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.9), rgba(56,189,248,0.28))',
+                                    boxShadow: isFire
+                                      ? '0 0 12px rgba(249,115,22,0.95)'
+                                      : '0 0 10px rgba(56,189,248,0.75)',
+                                    '--drift-x': `${(idx % 2 === 0 ? 1 : -1) * (10 + (idx % 4) * 5)}px`,
+                                    '--amb-dur': `${(isFire ? 1.8 : 2.5) + (idx % 4) * 0.38}s`,
+                                    '--amb-delay': `${idx * 0.28}s`,
+                                  } as React.CSSProperties
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+
                       <MonsterArtwork
                         monster={monster}
                         evolved={false}
@@ -2340,7 +2438,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     </div>
                   )}
 
-                {/* Beat 2: Parabolic Flying Capture Orb + 4 Motion-Trail Afterimages */}
+                {/* Beat 2: Parabolic Flying Capture Orb + Elemental Motion-Trail Afterimages */}
                 {phase === 'THROW_ARC' && (
                   <>
                     {[28, 56, 84, 112].map((delayMs, idx) => (
@@ -2354,12 +2452,28 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                           } as React.CSSProperties
                         }
                       >
-                        <div className="h-14 w-14 rounded-full bg-gradient-to-tr from-sky-400/75 via-cyan-200/70 to-amber-200/60" />
+                        <div
+                          className={`h-14 w-14 rounded-full bg-gradient-to-tr ${
+                            activeAttackElement === 'fire'
+                              ? 'from-red-500/85 via-orange-400/80 to-yellow-200/85'
+                              : activeAttackElement === 'water'
+                                ? 'from-sky-600/85 via-cyan-300/80 to-white/85'
+                                : 'from-sky-400/75 via-cyan-200/70 to-amber-200/60'
+                          }`}
+                        />
                       </div>
                     ))}
                     <div className="animate-orb-throw absolute bottom-[12vh] z-20">
                       <div className="relative">
-                        <div className="pointer-events-none absolute -inset-3 rounded-full bg-sky-400/55 blur-lg" />
+                        <div
+                          className={`pointer-events-none absolute -inset-3 rounded-full blur-lg ${
+                            activeAttackElement === 'fire'
+                              ? 'bg-orange-500/70'
+                              : activeAttackElement === 'water'
+                                ? 'bg-cyan-400/70'
+                                : 'bg-sky-400/55'
+                          }`}
+                        />
                         <CaptureOrbSprite orbTier={activeOrbTier} glowing className="h-20 w-20" />
                       </div>
                     </div>
