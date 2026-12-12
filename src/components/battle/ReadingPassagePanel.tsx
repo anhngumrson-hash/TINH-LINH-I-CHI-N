@@ -69,14 +69,14 @@ export const ReadingPassagePanel: React.FC<ReadingPassagePanelProps> = ({
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col rounded-xl bg-slate-950/90 backdrop-blur-md overflow-hidden"
+      className="flex h-full min-h-0 flex-col rounded-xl bg-slate-950/42 backdrop-blur-md backdrop-saturate-150 overflow-hidden"
       style={{
         border: `1.5px solid ${accentColor}`,
-        boxShadow: `0 0 24px ${glowRgba}, inset 0 1px 0 rgba(255,255,255,0.08)`,
+        boxShadow: `0 0 24px ${glowRgba}, inset 0 1px 0 rgba(255,255,255,0.22)`,
       }}
     >
       {/* Compact Header Toolbar */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-700/70 bg-slate-900/85 px-3.5 py-2 shrink-0">
+      <div className="flex items-center justify-between gap-2 border-b border-white/20 bg-slate-950/35 px-3.5 py-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <BookOpen className="h-4 w-4 shrink-0" style={{ color: accentColor }} />
           <span
@@ -148,7 +148,7 @@ export const ReadingPassagePanel: React.FC<ReadingPassagePanelProps> = ({
 
       {/* Scrollable High-Contrast Passage Body */}
       <div
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 xl:px-5 xl:py-3.5 font-medium tracking-[0.01em]"
+        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 xl:px-5 xl:py-3.5 font-medium tracking-[0.01em] [text-shadow:0_2px_7px_rgba(2,6,23,0.95)]"
         style={{ fontSize: `${fontSize}px` }}
       >
         {renderHighlightedPassage(passage)}

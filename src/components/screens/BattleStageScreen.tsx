@@ -33,6 +33,7 @@ import {
   BattlePhase,
   CaptureOrbTier,
   ELEMENT_META,
+  ElementType,
   Monster,
   PartyMatchState,
   QuestionItem,
@@ -48,8 +49,12 @@ import { TeamMascotArtwork } from '../art/TeamMascotArtwork';
 import {
   BattleVfxLayer,
   CircularEnergyTimer,
+  ELEMENT_VFX_PALETTE,
   FloatingRewardItem,
   FloatingScoreBreakdownPopup,
+  getElementCounterInfo,
+  isElementCounter,
+  PRIMARY_COUNTER_ELEMENT,
 } from '../battle/BattleVfxLayer';
 import {
   buildCompletedCorrectSentence,
@@ -118,36 +123,47 @@ const OPTION_3D_STYLES = [
   {
     letter: 'A',
     shape: '◆',
-    bgClass: 'bg-gradient-to-b from-[#EF4444] to-[#DC2626] border-[#FCA5A5]/80 text-white',
-    badgeClass: 'bg-[#7F1D1D]/85 text-[#FEE2E2] border border-[#FCA5A5]/60',
-    ledge: '#991B1B',
-    glow: 'rgba(239, 68, 68, 0.58)',
+    bgClass:
+      'bg-gradient-to-b from-red-500/42 to-red-700/38 hover:from-red-500/56 hover:to-red-700/50 backdrop-blur-md border-red-300/75 text-white',
+    badgeClass: 'bg-red-950/75 text-red-100 border border-red-300/75',
+    ledge: 'rgba(153, 27, 27, 0.78)',
+    glow: 'rgba(239, 68, 68, 0.62)',
   },
   {
     letter: 'B',
     shape: '▲',
-    bgClass: 'bg-gradient-to-b from-[#3B82F6] to-[#2563EB] border-[#93C5FD]/80 text-white',
-    badgeClass: 'bg-[#1E3A8A]/85 text-[#DBEAFE] border border-[#93C5FD]/60',
-    ledge: '#1E40AF',
-    glow: 'rgba(59, 130, 246, 0.58)',
+    bgClass:
+      'bg-gradient-to-b from-blue-500/42 to-blue-700/38 hover:from-blue-500/56 hover:to-blue-700/50 backdrop-blur-md border-blue-300/75 text-white',
+    badgeClass: 'bg-blue-950/75 text-blue-100 border border-blue-300/75',
+    ledge: 'rgba(30, 64, 175, 0.78)',
+    glow: 'rgba(59, 130, 246, 0.62)',
   },
   {
     letter: 'C',
     shape: '●',
-    bgClass: 'bg-gradient-to-b from-[#F59E0B] to-[#D97706] border-[#FDE68A]/85 text-slate-950',
-    badgeClass: 'bg-[#78350F]/85 text-[#FEF3C7] border border-[#FDE68A]/70',
-    ledge: '#B45309',
-    glow: 'rgba(245, 158, 11, 0.58)',
+    bgClass:
+      'bg-gradient-to-b from-amber-500/42 to-amber-700/38 hover:from-amber-500/56 hover:to-amber-700/50 backdrop-blur-md border-amber-200/80 text-white',
+    badgeClass: 'bg-amber-950/75 text-amber-100 border border-amber-200/80',
+    ledge: 'rgba(180, 83, 9, 0.78)',
+    glow: 'rgba(245, 158, 11, 0.62)',
   },
   {
     letter: 'D',
     shape: '★',
-    bgClass: 'bg-gradient-to-b from-[#10B981] to-[#059669] border-[#6EE7B7]/80 text-white',
-    badgeClass: 'bg-[#064E3B]/85 text-[#D1FAE5] border border-[#6EE7B7]/60',
-    ledge: '#065F46',
-    glow: 'rgba(16, 185, 129, 0.58)',
+    bgClass:
+      'bg-gradient-to-b from-emerald-500/42 to-emerald-700/38 hover:from-emerald-500/56 hover:to-emerald-700/50 backdrop-blur-md border-emerald-300/75 text-white',
+    badgeClass: 'bg-emerald-950/75 text-emerald-100 border border-emerald-300/75',
+    ledge: 'rgba(6, 95, 70, 0.78)',
+    glow: 'rgba(16, 185, 129, 0.62)',
   },
 ] as const;
+
+const MASCOT_ELEMENT_MAP: Record<string, ElementType> = {
+  dragon: 'fire',
+  phoenix: 'ice',
+  tiger: 'electric',
+  fox: 'grass',
+};
 
 export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   mode,
@@ -1623,16 +1639,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const activePartyMascot = activePartyTeam
     ? getTeamMascot(activePartyTeam.mascotId)
     : null;
-  const activeAttackElement =
-    monster.element === 'fire' || activeRegionInfo.id === 'volcano'
-      ? ('fire' as const)
-      : monster.element === 'water' || activeRegionInfo.id === 'ocean'
-        ? ('water' as const)
-        : activePartyMascot?.id === 'dragon'
-          ? ('fire' as const)
-          : activePartyMascot?.id === 'phoenix'
-            ? ('water' as const)
-            : monster.element;
+  const monsterCounterElement: ElementType = PRIMARY_COUNTER_ELEMENT[monster.element];
+  const partyMascotElement: ElementType | null = activePartyMascot
+    ? MASCOT_ELEMENT_MAP[activePartyMascot.id] ?? null
+    : null;
+  const activeAttackElement: ElementType =
+    mode === 'solo'
+      ? monsterCounterElement
+      : partyMascotElement && isElementCounter(partyMascotElement, monster.element)
+        ? partyMascotElement
+        : currentComboDisplay >= 2 || phase === 'SHIELD_BREAK'
+          ? monsterCounterElement
+          : partyMascotElement ?? monsterCounterElement;
+  const elementCounterInfo = getElementCounterInfo(activeAttackElement, monster.element);
+  const monsterCounterMeta = ELEMENT_META[monsterCounterElement];
   const isLeftPedestalCelebrating =
     phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK' || phase === 'CAPTURE_SUCCESS';
   const isLeftPedestalDazed = phase === 'ANSWER_WRONG' || phase === 'ORB_SHATTER';
@@ -1655,6 +1675,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           phase={phase}
           monster={monster}
           attackElement={activeAttackElement}
+          isCounterAttack={elementCounterInfo.isCounter}
+          counterMatchupLabel={elementCounterInfo.matchupLabel}
           hasPassage={hasPassage}
           urgent={isUrgent}
           itemCutInText={itemCutInText}
@@ -1935,7 +1957,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           </div>
 
           {/* ==================== TIER 2: CENTER BATTLE ARENA (~44% HEIGHT) ==================== */}
-          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden rounded-2xl border border-slate-700/45 bg-slate-950/20">
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* 0.85s Anime Turn-Switch Spotlight Banner (Party Mode) */}
             {mode === 'party' && turnBanner && (
               <div
@@ -1969,26 +1991,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             )}
 
-            {/* Elemental Energy Beam from Left Mascot Pedestal -> Right Wild Monster on Correct Answer */}
+            {/* Razor Atomic Elemental Lance from Left Pedestal -> Right Wild Monster on Correct Answer */}
             {(phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK') && (() => {
-              const beamColor =
-                activeAttackElement === 'fire'
-                  ? '#f97316'
-                  : activeAttackElement === 'water'
-                    ? '#0ea5e9'
-                    : activePartyMascot
-                      ? activePartyMascot.primaryColor
-                      : '#38bdf8';
-              const beamAccent =
-                activeAttackElement === 'fire'
-                  ? '#fde047'
-                  : activeAttackElement === 'water'
-                    ? '#bae6fd'
-                    : '#ffffff';
+              const atkPal = ELEMENT_VFX_PALETTE[activeAttackElement];
+              const beamColor = atkPal.primary;
+              const beamAccent = atkPal.accent;
+              const isCounter = elementCounterInfo.isCounter;
               const beamStartX = hasPassage ? 560 : 210;
-              const beamEndX = hasPassage ? 780 : 760;
-              const midX1 = beamStartX + (beamEndX - beamStartX) * 0.35;
-              const midX2 = beamStartX + (beamEndX - beamStartX) * 0.7;
+              const beamEndX = hasPassage ? 790 : 770;
+              const span = beamEndX - beamStartX;
+              const midX1 = beamStartX + span * 0.32;
+              const midX2 = beamStartX + span * 0.68;
+              const tipStart = beamEndX - 58;
               return (
                 <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
                   <svg
@@ -1998,7 +2012,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   >
                     <defs>
                       <filter id="mascotBeamGlow">
-                        <feGaussianBlur stdDeviation="7" result="blur" />
+                        <feGaussianBlur stdDeviation={isCounter ? '8' : '6'} result="blur" />
                         <feMerge>
                           <feMergeNode in="blur" />
                           <feMergeNode in="SourceGraphic" />
@@ -2009,63 +2023,68 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       className="animate-mascot-beam"
                       style={{ transformOrigin: `${beamStartX}px 230px` }}
                     >
+                      {/* Outer High-Energy Plasma Corona */}
                       <line
                         x1={beamStartX}
                         y1="230"
                         x2={beamEndX}
-                        y2="210"
+                        y2="206"
                         stroke={beamColor}
-                        strokeWidth={activeAttackElement === 'fire' || activeAttackElement === 'water' ? '30' : '24'}
+                        strokeWidth={isCounter ? '30' : '22'}
                         strokeLinecap="round"
-                        opacity="0.62"
+                        opacity="0.58"
                         filter="url(#mascotBeamGlow)"
                       />
-                      {/* Spiraling Elemental Ribbon along Beam for Fire & Water */}
-                      {(activeAttackElement === 'fire' || activeAttackElement === 'water') && (
+                      {/* Jagged Electric Arc OR Twin Helical Atomic Ribbons */}
+                      {activeAttackElement === 'electric' ? (
+                        <polyline
+                          points={`${beamStartX},230 ${beamStartX + span * 0.18},196 ${beamStartX + span * 0.36},244 ${beamStartX + span * 0.56},184 ${beamStartX + span * 0.76},238 ${beamEndX},206`}
+                          fill="none"
+                          stroke={beamAccent}
+                          strokeWidth={isCounter ? '8' : '6'}
+                          strokeLinejoin="miter"
+                          opacity="0.95"
+                          filter="url(#mascotBeamGlow)"
+                        />
+                      ) : (
                         <>
                           <path
-                            d={`M ${beamStartX} 230 Q ${midX1} 175 ${midX2} 252 T ${beamEndX} 210`}
+                            d={`M ${beamStartX} 230 Q ${midX1} 172 ${midX2} 252 T ${beamEndX} 206`}
                             fill="none"
                             stroke={beamAccent}
-                            strokeWidth="7"
+                            strokeWidth={isCounter ? '7' : '5'}
                             strokeLinecap="round"
                             opacity="0.9"
                             filter="url(#mascotBeamGlow)"
                           />
                           <path
-                            d={`M ${beamStartX} 230 Q ${midX1} 268 ${midX2} 176 T ${beamEndX} 210`}
+                            d={`M ${beamStartX} 230 Q ${midX1} 268 ${midX2} 174 T ${beamEndX} 206`}
                             fill="none"
                             stroke={beamColor}
-                            strokeWidth="6"
+                            strokeWidth={isCounter ? '6' : '4.5'}
                             strokeLinecap="round"
-                            opacity="0.85"
+                            opacity="0.86"
                           />
                         </>
                       )}
-                      <line
-                        x1={beamStartX}
-                        y1="230"
-                        x2={beamEndX}
-                        y2="210"
-                        stroke="#ffffff"
-                        strokeWidth="8"
-                        strokeLinecap="round"
-                        opacity="0.96"
-                      />
-                      <circle
-                        cx={beamEndX}
-                        cy="210"
-                        r={activeAttackElement === 'fire' || activeAttackElement === 'water' ? '44' : '32'}
-                        fill={beamColor}
-                        opacity="0.78"
+                      {/* Razor-Sharp Tapered White-Hot Atomic Spear Core */}
+                      <polygon
+                        points={`${beamStartX},224 ${tipStart},202 ${beamEndX + 26},206 ${tipStart},215 ${beamStartX},236`}
+                        fill="#ffffff"
+                        opacity="0.98"
                         filter="url(#mascotBeamGlow)"
                       />
-                      <circle
-                        cx={beamEndX}
-                        cy="210"
-                        r="18"
-                        fill={beamAccent}
-                        opacity="0.95"
+                      {/* Razor Diamond Impact Spearhead */}
+                      <polygon
+                        points={`${beamEndX},${isCounter ? 156 : 172} ${beamEndX + (isCounter ? 54 : 36)},206 ${beamEndX},${isCounter ? 256 : 240} ${beamEndX - (isCounter ? 44 : 30)},206`}
+                        fill={beamColor}
+                        opacity="0.82"
+                        filter="url(#mascotBeamGlow)"
+                      />
+                      <polygon
+                        points={`${beamEndX},${isCounter ? 182 : 190} ${beamEndX + (isCounter ? 28 : 18)},206 ${beamEndX},${isCounter ? 230 : 222} ${beamEndX - (isCounter ? 22 : 16)},206`}
+                        fill="#ffffff"
+                        opacity="0.98"
                       />
                     </g>
                   </svg>
@@ -2261,6 +2280,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] xl:text-xs font-extrabold whitespace-nowrap">
                         <span style={{ color: elMeta.color }}>{elMeta.label}</span>
+                        <span aria-hidden="true" className="text-slate-500">·</span>
+                        <span
+                          title={`Khắc chế bằng ${monsterCounterMeta.label}`}
+                          style={{ color: monsterCounterMeta.color }}
+                        >
+                          Khắc: {monsterCounterMeta.label.replace(/^Hệ\s+/i, '')}
+                        </span>
                         <span aria-hidden="true" className="text-slate-500">·</span>
                         <span className={rarityMeta.textClass}>{rarityMeta.label}</span>
                       </div>
@@ -2458,7 +2484,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                               ? 'from-red-500/85 via-orange-400/80 to-yellow-200/85'
                               : activeAttackElement === 'water'
                                 ? 'from-sky-600/85 via-cyan-300/80 to-white/85'
-                                : 'from-sky-400/75 via-cyan-200/70 to-amber-200/60'
+                                : activeAttackElement === 'electric'
+                                  ? 'from-purple-600/85 via-yellow-300/85 to-white/90'
+                                  : activeAttackElement === 'grass'
+                                    ? 'from-emerald-600/85 via-emerald-300/85 to-white/85'
+                                    : activeAttackElement === 'ice'
+                                      ? 'from-sky-500/85 via-cyan-200/85 to-white/90'
+                                      : 'from-fuchsia-600/85 via-purple-300/85 to-white/90'
                           }`}
                         />
                       </div>
@@ -2466,13 +2498,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     <div className="animate-orb-throw absolute bottom-[12vh] z-20">
                       <div className="relative">
                         <div
-                          className={`pointer-events-none absolute -inset-3 rounded-full blur-lg ${
-                            activeAttackElement === 'fire'
-                              ? 'bg-orange-500/70'
-                              : activeAttackElement === 'water'
-                                ? 'bg-cyan-400/70'
-                                : 'bg-sky-400/55'
-                          }`}
+                          className="pointer-events-none absolute -inset-3 rounded-full blur-lg"
+                          style={{
+                            backgroundColor: ELEMENT_VFX_PALETTE[activeAttackElement].glow,
+                          }}
                         />
                         <CaptureOrbSprite orbTier={activeOrbTier} glowing className="h-20 w-20" />
                       </div>
@@ -2677,84 +2706,88 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             )}
           </div>
 
-          {/* ==================== TIER 3: CLEAN JRPG QUESTION & 3D ANSWERS PANEL (~42% HEIGHT) ==================== */}
+          {/* ==================== TIER 3: FRAMELESS FLOATING QUESTION & 40% FROSTED GLASS ANSWERS (~42% HEIGHT) ==================== */}
           <div
-            className={`jrpg-panel-gold clip-angled shrink-0 max-h-[54vh] flex flex-col gap-2.5 p-3.5 xl:p-4 transition-colors ${
-              phase === 'ANSWER_WRONG'
-                ? 'animate-question-wobble !border-rose-500 shadow-[0_0_40px_rgba(244,63,94,0.65)]'
-                : ''
+            className={`shrink-0 max-h-[54vh] overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5 ${
+              phase === 'ANSWER_WRONG' ? 'animate-question-wobble' : ''
             }`}
           >
-            {/* Clean Top Question Header Strip */}
-            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-700/70 pb-1.5">
-              <div className="flex items-center gap-2 text-xs xl:text-sm font-bold min-w-0">
-                <span className="text-amber-300 shrink-0">{question.section}</span>
-                <span aria-hidden="true" className="text-slate-500">·</span>
-                <span className="font-display text-emerald-300 tabular-nums shrink-0">
-                  Câu {questionIndexDisplay} / {totalQuestionsInTest}
-                </span>
-                <span aria-hidden="true" className="text-slate-500 hidden xl:inline">·</span>
-                <span className="hidden xl:inline text-slate-400 text-xs whitespace-nowrap">
-                  Phím A/B/C/D chọn đáp án · 1–6 dùng vật phẩm
-                </span>
+            {/* Floating 40% Frosted Glass Question Card (No enclosing outer dark frame) */}
+            <div
+              className={`shrink-0 flex flex-col gap-2 rounded-2xl border bg-slate-950/38 backdrop-blur-md backdrop-saturate-150 px-4 py-2.5 xl:px-5 xl:py-3 shadow-[0_8px_24px_rgba(2,6,23,0.34),inset_0_1px_0_rgba(255,255,255,0.24)] transition-colors ${
+                phase === 'ANSWER_WRONG'
+                  ? 'border-rose-400/90 shadow-[0_0_32px_rgba(244,63,94,0.6)]'
+                  : 'border-white/25'
+              }`}
+            >
+              {/* Clean Top Question Header Strip */}
+              <div className="shrink-0 flex items-center justify-between gap-3 border-b border-white/20 pb-1.5">
+                <div className="flex items-center gap-2 text-xs xl:text-sm font-bold min-w-0 [text-shadow:0_2px_6px_rgba(2,6,23,0.92)]">
+                  <span className="text-amber-300 shrink-0">{question.section}</span>
+                  <span aria-hidden="true" className="text-slate-300/70">·</span>
+                  <span className="font-display text-emerald-300 tabular-nums shrink-0">
+                    Câu {questionIndexDisplay} / {totalQuestionsInTest}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300/70 hidden xl:inline">·</span>
+                  <span className="hidden xl:inline text-slate-200/90 text-xs whitespace-nowrap">
+                    Phím A/B/C/D chọn đáp án · 1–6 dùng vật phẩm
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRestartFromFirstQuestion}
+                    title="Đặt lại bài kiểm tra hiện tại về Câu 1 và bắt đầu lại ngay"
+                    className="tv-focusable flex items-center gap-1.5 rounded-md border border-amber-300/60 bg-slate-950/40 backdrop-blur-md hover:bg-amber-400 hover:text-slate-950 px-2.5 py-1 text-xs xl:text-sm font-bold text-amber-200 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Chơi lại từ câu 1</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleQuickToggleAutoRead}
+                    aria-pressed={save.teaching.ttsAutoRead}
+                    title={
+                      save.teaching.ttsAutoRead
+                        ? 'Đang BẬT tự động đọc câu hỏi & tự phát file Nghe — bấm để tắt nhanh'
+                        : 'Đang TẮT tự động đọc câu hỏi — bấm để bật lại ngay'
+                    }
+                    className={`tv-focusable flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs xl:text-sm font-extrabold backdrop-blur-md transition-all shrink-0 cursor-pointer whitespace-nowrap ${
+                      save.teaching.ttsAutoRead
+                        ? 'bg-emerald-500/35 border-emerald-300/80 text-emerald-100 hover:bg-emerald-400 hover:text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                        : 'bg-slate-950/40 border-white/25 text-slate-200 hover:border-white/50 hover:text-white'
+                    }`}
+                  >
+                    {save.teaching.ttsAutoRead ? (
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-200" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5 text-slate-300" />
+                    )}
+                    <span>Tự đọc: {save.teaching.ttsAutoRead ? 'BẬT' : 'TẮT'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleReadQuestion}
+                    title="Đọc phát âm Tiếng Anh / Phát băng nghe (Phím R)"
+                    className={`tv-focusable flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs xl:text-sm font-bold backdrop-blur-md transition-all shrink-0 cursor-pointer ${
+                      isSpeaking || isListeningPlaying
+                        ? 'bg-sky-400 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.8)]'
+                        : 'bg-slate-950/40 border-sky-300/60 text-sky-200 hover:bg-slate-900/65'
+                    }`}
+                  >
+                    <Volume2 className={`h-4 w-4 ${isSpeaking || isListeningPlaying ? 'animate-pulse' : ''}`} />
+                    <span>{isSpeaking ? 'Đang đọc [R]' : 'Phát âm [R]'}</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleRestartFromFirstQuestion}
-                  title="Đặt lại bài kiểm tra hiện tại về Câu 1 và bắt đầu lại ngay"
-                  className="tv-focusable flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-slate-900/90 hover:bg-amber-400 hover:text-slate-950 px-2.5 py-1 text-xs xl:text-sm font-bold text-amber-200 transition-colors shrink-0 cursor-pointer"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Chơi lại từ câu 1</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleQuickToggleAutoRead}
-                  aria-pressed={save.teaching.ttsAutoRead}
-                  title={
-                    save.teaching.ttsAutoRead
-                      ? 'Đang BẬT tự động đọc câu hỏi & tự phát file Nghe — bấm để tắt nhanh'
-                      : 'Đang TẮT tự động đọc câu hỏi — bấm để bật lại ngay'
-                  }
-                  className={`tv-focusable flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs xl:text-sm font-extrabold transition-all shrink-0 cursor-pointer whitespace-nowrap ${
-                    save.teaching.ttsAutoRead
-                      ? 'bg-emerald-500/20 border-emerald-400/80 text-emerald-200 hover:bg-emerald-400 hover:text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
-                      : 'bg-slate-900/90 border-slate-600/80 text-slate-400 hover:border-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {save.teaching.ttsAutoRead ? (
-                    <Volume2 className="h-3.5 w-3.5 text-emerald-300" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
-                  )}
-                  <span>Tự đọc: {save.teaching.ttsAutoRead ? 'BẬT' : 'TẮT'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleReadQuestion}
-                  title="Đọc phát âm Tiếng Anh / Phát băng nghe (Phím R)"
-                  className={`tv-focusable flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs xl:text-sm font-bold transition-all shrink-0 cursor-pointer ${
-                    isSpeaking || isListeningPlaying
-                      ? 'bg-sky-400 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.8)]'
-                      : 'bg-slate-900/90 border-sky-400/50 text-sky-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <Volume2 className={`h-4 w-4 ${isSpeaking || isListeningPlaying ? 'animate-pulse' : ''}`} />
-                  <span>{isSpeaking ? 'Đang đọc [R]' : 'Phát âm [R]'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Scroll-Safe Question + 4 Tactile 3D Shape-Coded Answer Buttons */}
-            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5">
               {/* Hint Lens Active Banner */}
               {hintLensActive && (
-                <div className="shrink-0 flex items-center gap-2 rounded-lg bg-amber-400/15 border border-amber-300/60 px-3 py-1 text-xs xl:text-sm font-bold text-amber-200">
-                  <Sparkles className="h-4 w-4 text-amber-300 shrink-0" />
+                <div className="shrink-0 flex items-center gap-2 rounded-lg bg-amber-500/30 backdrop-blur-md border border-amber-300/70 px-3 py-1 text-xs xl:text-sm font-bold text-amber-100 [text-shadow:0_1px_4px_rgba(2,6,23,0.9)]">
+                  <Sparkles className="h-4 w-4 text-amber-200 shrink-0" />
                   <span>
                     Lăng Kính Gợi Ý:{' '}
                     {(() => {
@@ -2767,17 +2800,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 </div>
               )}
 
-              {/* Formatted English Question Prompt (Zero Clipping) */}
+              {/* Formatted English Question Prompt (Zero Clipping + Strong Contrast Shadow over 40% Glass) */}
               <div
                 key={`q-${questionAnimKey}`}
-                className="animate-question-in shrink-0 flex items-start gap-3 py-0.5"
+                className="animate-question-in shrink-0 flex items-start gap-3 py-0.5 [text-shadow:0_2px_10px_rgba(2,6,23,0.96)]"
               >
                 {question.imageUrl && (
                   <img
                     src={driveAssetStore.resolveQuestionImageUrl(question.imageUrl)}
                     alt="Minh họa câu hỏi"
                     referrerPolicy="no-referrer"
-                    className="h-14 w-20 rounded-lg object-cover border border-slate-600 shrink-0"
+                    className="h-14 w-20 rounded-lg object-cover border border-white/30 shrink-0 shadow-md"
                   />
                 )}
                 <div className="min-w-0 flex-1 whitespace-normal break-words">
@@ -2788,15 +2821,16 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   />
                 </div>
               </div>
+            </div>
 
-              {/* 4 Tactile 3D Color-Coded Shape Buttons (2x2 for < 42 chars | 1-col Full-Width for >= 42 chars) */}
-              <div
-                className={`w-full grid ${
-                  isSingleColumnAnswers
-                    ? 'grid-cols-1 gap-2'
-                    : 'grid-cols-2 gap-3 xl:gap-3.5'
-                }`}
-              >
+            {/* 4 Independent Floating Tactile 3D Frosted Glass Answer Buttons directly over Battle Background */}
+            <div
+              className={`w-full grid ${
+                isSingleColumnAnswers
+                  ? 'grid-cols-1 gap-2'
+                  : 'grid-cols-2 gap-3 xl:gap-3.5'
+              }`}
+            >
                 {options.map((opt, idx) => {
                   const palette = OPTION_3D_STYLES[idx];
                   const isEliminated = eliminatedIndices.includes(idx);
@@ -2819,19 +2853,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
                   if (isEliminated) {
                     buttonVisualClass =
-                      'bg-slate-900/70 border-slate-700/70 text-slate-500 line-through opacity-35 cursor-not-allowed';
-                    ledgeColor = '#0f172a';
+                      'bg-slate-950/32 backdrop-blur-sm border-slate-500/45 text-slate-400 line-through opacity-40 cursor-not-allowed';
+                    ledgeColor = 'rgba(15, 23, 42, 0.5)';
                     glowColor = 'transparent';
                   } else if (isRightReveal) {
                     buttonVisualClass =
-                      'bg-gradient-to-b from-emerald-400 to-emerald-600 border-white text-slate-950 ring-2 ring-emerald-200 scale-[1.015]';
-                    ledgeColor = '#065F46';
-                    glowColor = 'rgba(52, 211, 153, 0.85)';
+                      'bg-gradient-to-b from-emerald-400/72 to-emerald-600/68 backdrop-blur-md border-white text-white ring-2 ring-emerald-200 scale-[1.015]';
+                    ledgeColor = 'rgba(6, 95, 70, 0.85)';
+                    glowColor = 'rgba(52, 211, 153, 0.9)';
                   } else if (isWrongReveal) {
                     buttonVisualClass =
-                      'animate-answer-headshake bg-gradient-to-b from-rose-600 to-rose-800 border-rose-200 text-white ring-2 ring-rose-300';
-                    ledgeColor = '#881337';
-                    glowColor = 'rgba(244, 63, 94, 0.8)';
+                      'animate-answer-headshake bg-gradient-to-b from-rose-600/68 to-rose-800/64 backdrop-blur-md border-rose-200 text-white ring-2 ring-rose-300';
+                    ledgeColor = 'rgba(136, 19, 55, 0.85)';
+                    glowColor = 'rgba(244, 63, 94, 0.85)';
                   }
 
                   return (
@@ -2855,11 +2889,11 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
-                          className={`font-display flex h-10 min-w-[54px] shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-base xl:text-lg font-black shadow-inner ${
+                          className={`font-display flex h-10 min-w-[54px] shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-base xl:text-lg font-black shadow-inner backdrop-blur-sm ${
                             isEliminated
-                              ? 'bg-slate-800 text-slate-500 border border-slate-700'
+                              ? 'bg-slate-900/60 text-slate-400 border border-slate-600/60'
                               : isRightReveal
-                                ? 'bg-slate-950 text-emerald-300 border border-emerald-200'
+                                ? 'bg-slate-950/85 text-emerald-300 border border-emerald-200'
                                 : palette.badgeClass
                           }`}
                         >
@@ -2870,20 +2904,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         </span>
 
                         <span
-                          className={`font-bold whitespace-normal break-words min-w-0 flex-1 drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)] ${smartOptionFontClass}`}
+                          className={`font-bold whitespace-normal break-words min-w-0 flex-1 [text-shadow:0_2px_7px_rgba(2,6,23,0.95)] ${smartOptionFontClass}`}
                         >
                           {opt}
                         </span>
                       </div>
 
                       <span className="flex items-center gap-1 shrink-0">
-                        {isRightReveal && <CheckCircle2 className="h-6 w-6 text-slate-950" />}
-                        {isWrongReveal && <XCircle className="h-6 w-6 text-rose-100" />}
+                        {isRightReveal && <CheckCircle2 className="h-6 w-6 text-white drop-shadow" />}
+                        {isWrongReveal && <XCircle className="h-6 w-6 text-rose-100 drop-shadow" />}
                       </span>
                     </button>
                   );
-                })}
-              </div>
+              })}
             </div>
           </div>
 

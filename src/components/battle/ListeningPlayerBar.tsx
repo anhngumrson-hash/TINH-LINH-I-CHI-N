@@ -76,10 +76,10 @@ export const ListeningPlayerBar: React.FC<ListeningPlayerBarProps> = ({
 
   return (
     <div
-      className={`anime-glass clip-angled-sm w-full border transition-all ${
+      className={`clip-angled-sm w-full border bg-slate-950/42 backdrop-blur-md backdrop-saturate-150 transition-all [text-shadow:0_1px_5px_rgba(2,6,23,0.92)] ${
         isPlaying
-          ? 'border-cyan-300/80 shadow-[0_0_28px_rgba(34,211,238,0.35)]'
-          : 'border-sky-400/55 shadow-[0_6px_22px_rgba(2,6,23,0.65)]'
+          ? 'border-cyan-300/80 shadow-[0_0_28px_rgba(34,211,238,0.35),inset_0_1px_0_rgba(255,255,255,0.22)]'
+          : 'border-sky-300/55 shadow-[0_6px_22px_rgba(2,6,23,0.45),inset_0_1px_0_rgba(255,255,255,0.2)]'
       } ${compact ? 'px-3 py-2' : 'px-4 py-2.5'}`}
     >
       {/* Top Info Row */}

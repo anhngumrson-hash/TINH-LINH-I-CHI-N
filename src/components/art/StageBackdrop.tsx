@@ -312,9 +312,9 @@ export const StageBackdrop: React.FC<StageBackdropProps> = ({
         ))}
       </div>
 
-      {/* Measured 25% Dark Contrast Scrim so map artwork shines while UI stays ultra-crisp */}
-      <div className="pointer-events-none absolute inset-0 bg-slate-950/25" />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/70" />
+      {/* Measured Light Contrast Scrim so map artwork shines vibrantly behind 40% frosted glass Q&A cards */}
+      <div className="pointer-events-none absolute inset-0 bg-slate-950/20" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/32 via-transparent to-slate-950/35" />
 
       {/* Foreground Content */}
       <div className="relative z-10 h-full w-full">{children}</div>

@@ -121,10 +121,115 @@ export const CircularEnergyTimer: React.FC<CircularTimerProps> = ({
   );
 };
 
+export interface ElementalCounterInfo {
+  attackElement: ElementType;
+  defenderElement: ElementType;
+  isCounter: boolean;
+  headline: string;
+  matchupLabel: string;
+  primaryColor: string;
+  accentColor: string;
+  glowRgba: string;
+}
+
+export const PRIMARY_COUNTER_ELEMENT: Record<ElementType, ElementType> = {
+  fire: 'water',
+  water: 'electric',
+  grass: 'fire',
+  ice: 'fire',
+  electric: 'grass',
+  cosmic: 'ice',
+};
+
+const ELEMENT_COUNTER_TARGETS: Record<ElementType, ElementType[]> = {
+  fire: ['grass', 'ice'],
+  water: ['fire'],
+  electric: ['water', 'ice'],
+  grass: ['water', 'electric'],
+  ice: ['grass', 'cosmic'],
+  cosmic: ['fire', 'electric'],
+};
+
+export const ELEMENT_VFX_PALETTE: Record<
+  ElementType,
+  { primary: string; accent: string; dark: string; glow: string; attackName: string }
+> = {
+  fire: {
+    primary: '#f97316',
+    accent: '#fef08a',
+    dark: '#dc2626',
+    glow: 'rgba(249, 115, 22, 0.92)',
+    attackName: 'Hỏa Trảm Phân Hạch',
+  },
+  water: {
+    primary: '#0ea5e9',
+    accent: '#e0f2fe',
+    dark: '#0369a1',
+    glow: 'rgba(56, 189, 248, 0.92)',
+    attackName: 'Thủy Nhận Xuyên Giáp',
+  },
+  electric: {
+    primary: '#facc15',
+    accent: '#fef9c3',
+    dark: '#a855f7',
+    glow: 'rgba(250, 204, 21, 0.92)',
+    attackName: 'Lôi Thương Nguyên Tử',
+  },
+  grass: {
+    primary: '#10b981',
+    accent: '#a7f3d0',
+    dark: '#047857',
+    glow: 'rgba(16, 185, 129, 0.92)',
+    attackName: 'Phi Diệp Đoạn Không',
+  },
+  ice: {
+    primary: '#38bdf8',
+    accent: '#f0f9ff',
+    dark: '#0284c7',
+    glow: 'rgba(103, 232, 249, 0.95)',
+    attackName: 'Hàn Tinh Băng Kiếm',
+  },
+  cosmic: {
+    primary: '#a855f7',
+    accent: '#f5d0fe',
+    dark: '#ec4899',
+    glow: 'rgba(192, 132, 252, 0.92)',
+    attackName: 'Tinh Không Lượng Tử',
+  },
+};
+
+export function isElementCounter(attacker: ElementType, defender: ElementType): boolean {
+  return ELEMENT_COUNTER_TARGETS[attacker].includes(defender);
+}
+
+export function getElementCounterInfo(
+  attackElement: ElementType,
+  defenderElement: ElementType
+): ElementalCounterInfo {
+  const isCounter = isElementCounter(attackElement, defenderElement);
+  const pal = ELEMENT_VFX_PALETTE[attackElement];
+  const atkLabel = ELEMENT_META[attackElement].label.replace(/^Hệ\s+/i, '');
+  const defLabel = ELEMENT_META[defenderElement].label.replace(/^Hệ\s+/i, '');
+  return {
+    attackElement,
+    defenderElement,
+    isCounter,
+    headline: isCounter ? 'KHẮC CHẾ NGUYÊN TỬ!' : 'ĐÒN NGUYÊN TỐ!',
+    matchupLabel: isCounter
+      ? `${atkLabel} khắc ${defLabel} · ${pal.attackName}`
+      : pal.attackName,
+    primaryColor: pal.primary,
+    accentColor: pal.accent,
+    glowRgba: pal.glow,
+  };
+}
+
 interface BattleVfxLayerProps {
   phase: BattlePhase;
   monster: Monster;
   attackElement?: ElementType;
+  isCounterAttack?: boolean;
+  counterMatchupLabel?: string;
   hasPassage?: boolean;
   urgent: boolean;
   itemCutInText: string | null;
@@ -215,6 +320,71 @@ const WATER_ATTACK_BUBBLES = Array.from({ length: 14 }, (_, i) => ({
   dur: `${0.85 + (i % 3) * 0.18}s`,
 }));
 
+// Pre-computed Razor Atomic Energy Needles (radial laser-sharp spikes on elemental & counter impacts)
+const ATOMIC_RAZOR_NEEDLES = Array.from({ length: 20 }, (_, i) => {
+  const angleDeg = i * 18 + (i % 2 === 0 ? 0 : 6);
+  const length = i % 4 === 0 ? 74 : i % 2 === 0 ? 52 : 36;
+  const dist = 92 + (i % 4) * 34;
+  return {
+    id: i,
+    angle: `${angleDeg}deg`,
+    length,
+    thickness: i % 4 === 0 ? 4 : 2.5,
+    dist: `${dist}px`,
+    delay: `${(i % 5) * 24}ms`,
+    dur: `${0.44 + (i % 3) * 0.08}s`,
+  };
+});
+
+// Pre-computed Grass (Hệ Cỏ) Razor Leaf-Blades
+const GRASS_RAZOR_LEAVES = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2 + (i % 3) * 0.14;
+  const dist = 84 + (i % 4) * 38;
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * dist)}px`,
+    ty: `${Math.round(Math.sin(angle) * dist * 0.85 - 10)}px`,
+    rot: `${Math.round((angle * 180) / Math.PI)}deg`,
+    width: i % 3 === 0 ? 28 : 20,
+    height: i % 3 === 0 ? 11 : 8,
+    delay: `${(i % 6) * 24}ms`,
+    dur: `${0.54 + (i % 3) * 0.1}s`,
+  };
+});
+
+// Pre-computed Ice (Hệ Băng) Glacial Crystal Spears & Shards
+const ICE_CRYSTAL_SHARDS = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2 + 0.1;
+  const dist = 82 + (i % 4) * 40;
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * dist)}px`,
+    ty: `${Math.round(Math.sin(angle) * dist * 0.88 - 8)}px`,
+    rot: `${Math.round((angle * 180) / Math.PI + 45)}deg`,
+    width: i % 3 === 0 ? 26 : 16,
+    height: i % 3 === 0 ? 10 : 7,
+    delay: `${(i % 5) * 26}ms`,
+    dur: `${0.56 + (i % 3) * 0.1}s`,
+  };
+});
+
+// Pre-computed Cosmic (Hệ Huyền Bí) Quantum Starlight Shards
+const COSMIC_QUANTUM_SHARDS = Array.from({ length: 22 }, (_, i) => {
+  const angle = (i / 22) * Math.PI * 2 + (i % 4) * 0.09;
+  const dist = 80 + (i % 5) * 36;
+  const palette = ['#ffffff', '#f5d0fe', '#e879f9', '#c084fc', '#818cf8', '#38bdf8'];
+  return {
+    id: i,
+    tx: `${Math.round(Math.cos(angle) * dist)}px`,
+    ty: `${Math.round(Math.sin(angle) * dist * 0.86 - 10)}px`,
+    rot: `${Math.round((angle * 180) / Math.PI)}deg`,
+    color: palette[i % palette.length],
+    size: i % 3 === 0 ? 16 : i % 2 === 0 ? 11 : 8,
+    delay: `${(i % 6) * 22}ms`,
+    dur: `${0.58 + (i % 4) * 0.1}s`,
+  };
+});
+
 const REWARD_TONE_CLASS: Record<FloatingRewardItem['tone'], string> = {
   gold: 'text-amber-300 drop-shadow-[0_3px_14px_rgba(251,191,36,0.9)]',
   combo: 'text-orange-400 drop-shadow-[0_3px_16px_rgba(249,115,22,0.95)]',
@@ -226,6 +396,8 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
   phase,
   monster,
   attackElement,
+  isCounterAttack = false,
+  counterMatchupLabel,
   hasPassage = false,
   urgent,
   itemCutInText,
@@ -236,6 +408,7 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
 }) => {
   const elMeta = ELEMENT_META[monster.element];
   const resolvedElement: ElementType = attackElement ?? monster.element;
+  const attackPal = ELEMENT_VFX_PALETTE[resolvedElement];
   const isElementalAttackPhase =
     phase === 'ANSWER_RIGHT' || phase === 'IMPACT' || phase === 'SHIELD_BREAK';
   const targetLeftClass = hasPassage ? 'left-[78%]' : 'left-[71%]';
@@ -557,6 +730,346 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
         </div>
       )}
 
+      {/* 5d. Electric (Hệ Điện) Jagged Thunder Spear & Plasma Surge */}
+      {isElementalAttackPhase && resolvedElement === 'electric' && (
+        <div
+          key={`electric-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          {/* High-Voltage Plasma Core */}
+          <div
+            className="animate-fire-ring absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(254,249,195,0.98) 0%, rgba(250,204,21,0.78) 44%, rgba(168,85,247,0) 76%)',
+            }}
+          />
+          {/* Dual Voltage Arc Rings */}
+          <div
+            className="animate-fire-ring absolute -left-20 -top-20 h-40 w-40 rounded-full border-[4px] border-yellow-200 shadow-[0_0_42px_rgba(250,204,21,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          <div
+            className="animate-fire-ring absolute -left-16 -top-16 h-32 w-32 rounded-full border-[3px] border-purple-400/95 shadow-[0_0_32px_rgba(168,85,247,0.9)]"
+            style={{ '--ring-delay': '65ms' } as React.CSSProperties}
+          />
+          {/* 3 Jagged Sky-to-Target Thunderbolts */}
+          {[
+            { left: -64, top: -185, rot: '-12deg', delay: '0ms', scale: 1.05 },
+            { left: -12, top: -205, rot: '4deg', delay: '55ms', scale: 1.2 },
+            { left: 32, top: -175, rot: '16deg', delay: '105ms', scale: 0.96 },
+          ].map((bolt, idx) => (
+            <svg
+              key={`bolt-${idx}`}
+              viewBox="0 0 80 220"
+              className="animate-thunder-strike absolute h-56 w-20"
+              style={
+                {
+                  left: bolt.left,
+                  top: bolt.top,
+                  transform: `rotate(${bolt.rot}) scale(${bolt.scale})`,
+                  filter: 'drop-shadow(0 0 14px rgba(250, 204, 21, 0.98))',
+                  '--bolt-delay': bolt.delay,
+                } as React.CSSProperties
+              }
+            >
+              <polyline
+                points="44,0 24,58 46,66 16,136 42,144 26,216"
+                fill="none"
+                stroke="#facc15"
+                strokeWidth="10"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
+              />
+              <polyline
+                points="44,0 24,58 46,66 16,136 42,144 26,216"
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="4.5"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
+              />
+            </svg>
+          ))}
+        </div>
+      )}
+
+      {/* 5e. Grass (Hệ Cỏ) Emerald Razor-Leaf Whirlwind & Crescent Arcs */}
+      {isElementalAttackPhase && resolvedElement === 'grass' && (
+        <div
+          key={`grass-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          <div
+            className="animate-fire-ring absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(209,250,229,0.95) 0%, rgba(16,185,129,0.75) 48%, rgba(4,120,87,0) 76%)',
+            }}
+          />
+          <div
+            className="animate-fire-ring absolute -left-20 -top-20 h-40 w-40 rounded-full border-[4px] border-emerald-200 shadow-[0_0_38px_rgba(16,185,129,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          {/* 18 Razor-Sharp Spinning Emerald Leaf Blades */}
+          {GRASS_RAZOR_LEAVES.map((lf) => (
+            <span
+              key={`leaf-${lf.id}`}
+              className="absolute block"
+              style={
+                {
+                  left: -lf.width / 2,
+                  top: -lf.height / 2,
+                  width: lf.width,
+                  height: lf.height,
+                  clipPath: 'polygon(0% 50%, 28% 0%, 100% 50%, 28% 100%)',
+                  background:
+                    'linear-gradient(90deg, #059669 0%, #34d399 48%, #ffffff 100%)',
+                  boxShadow: '0 0 14px rgba(52, 211, 153, 0.95)',
+                  '--tx': lf.tx,
+                  '--ty': lf.ty,
+                  '--rot': lf.rot,
+                  animation: `elementalShardSlice ${lf.dur} cubic-bezier(0.16, 1, 0.3, 1) ${lf.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 5f. Ice (Hệ Băng) Glacial Diamond Crystal Shatter */}
+      {isElementalAttackPhase && resolvedElement === 'ice' && (
+        <div
+          key={`ice-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          <div
+            className="animate-fire-ring absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(240,249,255,0.98) 0%, rgba(56,189,248,0.75) 48%, rgba(2,132,199,0) 76%)',
+            }}
+          />
+          {/* Hexagonal Frost Shatter Frame */}
+          <div
+            className="animate-counter-diamond absolute -left-20 -top-20 h-40 w-40 border-[4px] border-cyan-100 bg-sky-300/15 shadow-[0_0_40px_rgba(103,232,249,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          {/* 18 Piercing Diamond Ice Shards */}
+          {ICE_CRYSTAL_SHARDS.map((sh) => (
+            <span
+              key={`ice-${sh.id}`}
+              className="absolute block"
+              style={
+                {
+                  left: -sh.width / 2,
+                  top: -sh.height / 2,
+                  width: sh.width,
+                  height: sh.height,
+                  clipPath: 'polygon(0% 50%, 35% 0%, 100% 50%, 35% 100%)',
+                  background:
+                    'linear-gradient(90deg, #0284c7 0%, #67e8f9 45%, #ffffff 100%)',
+                  boxShadow: '0 0 16px rgba(186, 230, 253, 0.95)',
+                  '--tx': sh.tx,
+                  '--ty': sh.ty,
+                  '--rot': sh.rot,
+                  animation: `elementalShardSlice ${sh.dur} cubic-bezier(0.14, 0.95, 0.25, 1) ${sh.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 5g. Cosmic (Hệ Huyền Bí) Astral Quantum Rift & Starlight Shards */}
+      {isElementalAttackPhase && resolvedElement === 'cosmic' && (
+        <div
+          key={`cosmic-burst-${phase}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-35 -translate-x-1/2 -translate-y-1/2`}
+        >
+          <div
+            className="animate-fire-ring absolute -left-24 -top-24 h-48 w-48 rounded-full blur-2xl"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(250,232,255,0.96) 0%, rgba(168,85,247,0.78) 46%, rgba(236,72,153,0) 76%)',
+            }}
+          />
+          <div
+            className="animate-fire-ring absolute -left-20 -top-20 h-40 w-40 rounded-full border-[4px] border-fuchsia-300 shadow-[0_0_42px_rgba(192,132,252,0.95)]"
+            style={{ '--ring-delay': '0ms' } as React.CSSProperties}
+          />
+          {/* 22 Quantum Diamond Starlight Shards */}
+          {COSMIC_QUANTUM_SHARDS.map((qs) => (
+            <span
+              key={`cos-${qs.id}`}
+              className="absolute block"
+              style={
+                {
+                  left: -qs.size / 2,
+                  top: -qs.size / 2,
+                  width: qs.size,
+                  height: qs.size,
+                  clipPath: 'polygon(50% 0%, 66% 34%, 100% 50%, 66% 66%, 50% 100%, 34% 66%, 0% 50%, 34% 34%)',
+                  backgroundColor: qs.color,
+                  boxShadow: `0 0 16px ${qs.color}`,
+                  '--tx': qs.tx,
+                  '--ty': qs.ty,
+                  '--rot': qs.rot,
+                  animation: `elementalShardSlice ${qs.dur} cubic-bezier(0.14, 0.92, 0.25, 1) ${qs.delay} forwards`,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* 5h. RAZOR ATOMIC SLASH & ELEMENTAL COUNTER FINISHER OVERLAY (ALL 6 ELEMENTS · AMPLIFIED ON KHẮC CHẾ!) */}
+      {isElementalAttackPhase && (
+        <div
+          key={`atomic-razor-${phase}-${resolvedElement}-${isCounterAttack ? 'ctr' : 'std'}-${hitStopKey}`}
+          className={`pointer-events-none absolute ${targetLeftClass} ${targetTopClass} z-40 -translate-x-1/2 -translate-y-1/2`}
+        >
+          {/* Razor 4-Point Atomic Fission Starburst Core */}
+          <div
+            className="animate-atomic-core absolute -left-20 -top-20 h-40 w-40"
+            style={{
+              clipPath:
+                'polygon(50% 0%, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0% 50%, 42% 42%)',
+              background: `radial-gradient(circle, #ffffff 0%, ${attackPal.accent} 40%, ${attackPal.primary} 78%, transparent 100%)`,
+              filter: `drop-shadow(0 0 22px ${attackPal.glow})`,
+            }}
+          />
+
+          {/* Tapered Razor Katana/Plasma Atomic Slashes (2 slashes standard, 3 rapid X-Cross + Horizontal cleave on Counter!) */}
+          {[
+            { angle: '-28deg', delay: '0ms', dur: '0.42s', width: isCounterAttack ? 370 : 285, height: isCounterAttack ? 32 : 24 },
+            { angle: '34deg', delay: '65ms', dur: '0.44s', width: isCounterAttack ? 360 : 270, height: isCounterAttack ? 30 : 22 },
+            ...(isCounterAttack
+              ? [{ angle: '-6deg', delay: '125ms', dur: '0.46s', width: 410, height: 34 }]
+              : []),
+          ].map((sl, idx) => (
+            <svg
+              key={`slash-${idx}`}
+              viewBox="0 0 400 44"
+              className="animate-atomic-slash absolute overflow-visible"
+              style={
+                {
+                  left: -sl.width / 2,
+                  top: -sl.height / 2,
+                  width: sl.width,
+                  height: sl.height,
+                  filter: `drop-shadow(0 0 14px ${attackPal.glow}) drop-shadow(0 0 6px #ffffff)`,
+                  '--slash-angle': sl.angle,
+                  '--slash-delay': sl.delay,
+                  '--slash-dur': sl.dur,
+                } as React.CSSProperties
+              }
+            >
+              {/* Outer Elemental Razor Blade */}
+              <path
+                d="M 0 22 Q 200 4 400 22 Q 200 40 0 22 Z"
+                fill={attackPal.primary}
+                opacity="0.92"
+              />
+              {/* Inner Razor White-Hot Cutting Core */}
+              <path
+                d="M 14 22 Q 200 13 386 22 Q 200 31 14 22 Z"
+                fill="#ffffff"
+              />
+            </svg>
+          ))}
+
+          {/* High-Velocity Directional Razor Energy Needles */}
+          {(isCounterAttack ? ATOMIC_RAZOR_NEEDLES : ATOMIC_RAZOR_NEEDLES.slice(0, 12)).map((nd) => (
+            <span
+              key={`needle-${nd.id}`}
+              className="animate-atomic-needle absolute block"
+              style={
+                {
+                  left: 0,
+                  top: -nd.thickness / 2,
+                  width: nd.length,
+                  height: nd.thickness,
+                  clipPath: 'polygon(0% 50%, 24% 0%, 100% 50%, 24% 100%)',
+                  background: `linear-gradient(90deg, ${attackPal.primary} 0%, ${attackPal.accent} 45%, #ffffff 100%)`,
+                  boxShadow: `0 0 12px ${attackPal.glow}`,
+                  '--n-angle': nd.angle,
+                  '--n-dist': nd.dist,
+                  '--n-delay': nd.delay,
+                  '--n-dur': nd.dur,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+
+          {/* Counter-Exclusive: Twin Spinning Atomic Electron Orbitals + Diamond Shockwave Frame */}
+          {isCounterAttack && (
+            <>
+              <div
+                className="animate-atomic-orbit absolute -left-28 -top-12 h-24 w-56 rounded-full border-[3px]"
+                style={
+                  {
+                    borderColor: attackPal.accent,
+                    boxShadow: `0 0 24px ${attackPal.glow}, inset 0 0 14px ${attackPal.glow}`,
+                    '--orbit-tilt': '28deg',
+                    '--orbit-delay': '0ms',
+                  } as React.CSSProperties
+                }
+              />
+              <div
+                className="animate-atomic-orbit absolute -left-28 -top-12 h-24 w-56 rounded-full border-[3px]"
+                style={
+                  {
+                    borderColor: attackPal.primary,
+                    boxShadow: `0 0 24px ${attackPal.glow}, inset 0 0 14px ${attackPal.glow}`,
+                    '--orbit-tilt': '-32deg',
+                    '--orbit-delay': '70ms',
+                  } as React.CSSProperties
+                }
+              />
+              <div
+                className="animate-counter-diamond absolute -left-16 -top-16 h-32 w-32 border-[4px]"
+                style={
+                  {
+                    borderColor: '#ffffff',
+                    boxShadow: `0 0 30px ${attackPal.glow}`,
+                    '--ring-delay': '35ms',
+                  } as React.CSSProperties
+                }
+              />
+            </>
+          )}
+
+          {/* Kinetic Anime "KHẮC CHẾ NGUYÊN TỬ!" Slash Callout Badge */}
+          {isCounterAttack && (phase === 'ANSWER_RIGHT' || phase === 'SHIELD_BREAK') && (
+            <div className="animate-counter-callout absolute left-0 -top-28 z-50 whitespace-nowrap">
+              <div
+                className="clip-angled-sm border-2 bg-slate-950/88 px-4 py-1.5 backdrop-blur-md"
+                style={{
+                  borderColor: attackPal.accent,
+                  boxShadow: `0 0 28px ${attackPal.glow}, inset 0 1px 0 rgba(255,255,255,0.45)`,
+                }}
+              >
+                <div
+                  className="font-display text-xs xl:text-sm font-black tracking-[0.16em] uppercase"
+                  style={{
+                    color: attackPal.accent,
+                    textShadow: `0 0 14px ${attackPal.glow}`,
+                  }}
+                >
+                  ⚡ KHẮC CHẾ NGUYÊN TỬ!
+                </div>
+                {counterMatchupLabel && (
+                  <div className="text-[11px] xl:text-xs font-extrabold text-white/95 drop-shadow">
+                    {counterMatchupLabel}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 6. Shield Shatter Burst + Hit Flash */}
       {phase === 'SHIELD_BREAK' && (
         <>
@@ -604,7 +1117,13 @@ export const BattleVfxLayer: React.FC<BattleVfxLayerProps> = ({
                 ? ['#ffffff', '#fef08a', '#facc15', '#fb923c', '#f97316', '#ef4444'][sp.id % 6]
                 : resolvedElement === 'water'
                   ? ['#ffffff', '#e0f2fe', '#bae6fd', '#67e8f9', '#38bdf8', '#0ea5e9'][sp.id % 6]
-                  : sp.color;
+                  : resolvedElement === 'electric'
+                    ? ['#ffffff', '#fef9c3', '#fde047', '#facc15', '#c084fc', '#a855f7'][sp.id % 6]
+                    : resolvedElement === 'grass'
+                      ? ['#ffffff', '#d1fae5', '#6ee7b7', '#34d399', '#10b981', '#059669'][sp.id % 6]
+                      : resolvedElement === 'ice'
+                        ? ['#ffffff', '#f0f9ff', '#bae6fd', '#67e8f9', '#38bdf8', '#818cf8'][sp.id % 6]
+                        : ['#ffffff', '#f5d0fe', '#e879f9', '#c084fc', '#818cf8', '#38bdf8'][sp.id % 6];
             return (
               <span
                 key={sp.id}
