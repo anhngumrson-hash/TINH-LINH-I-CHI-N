@@ -163,7 +163,7 @@ export async function clearAllSpriteCaches(): Promise<void> {
 }
 
 function getCacheKey(url: string, opts: WhiteBgRemovalOptions): string {
-  return `v2:${opts.removeInteriorPureWhite ? '1' : '0'}:${opts.autoTrim === false ? '0' : '1'}:${url}`;
+  return `v3:${opts.removeInteriorPureWhite ? '1' : '0'}:${opts.autoTrim === false ? '0' : '1'}:${url}`;
 }
 
 export function isSpriteCachedInRam(url: string, opts: WhiteBgRemovalOptions = {}): boolean {
@@ -242,6 +242,39 @@ function isBorderWhiteOrLightGray(r: number, g: number, b: number, a: number): b
   return false;
 }
 
+function isBorderDarkOrBlackSample(r: number, g: number, b: number, a: number): boolean {
+  if (a < 20) return false;
+  const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+  const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+  const sat = maxC - minC;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum <= 58 && maxC <= 82 && sat <= 52;
+}
+
+function isDarkBackdropPixel(
+  r: number,
+  g: number,
+  b: number,
+  a: number,
+  bgR: number,
+  bgG: number,
+  bgB: number
+): boolean {
+  if (a < 20) return true;
+  const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+  const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+  const sat = maxC - minC;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum <= 28 && sat <= 30) return true;
+  const dr = r - bgR;
+  const dg = g - bgG;
+  const db = b - bgB;
+  const distSq = dr * dr + dg * dg + db * db;
+  if (distSq <= 54 * 54 && lum <= 64 && sat <= 52) return true;
+  if (lum <= 46 && sat <= 36 && maxC <= 64) return true;
+  return false;
+}
+
 function isSoftHaloPixel(r: number, g: number, b: number, a: number): boolean {
   if (a < 15) return false;
   const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
@@ -311,29 +344,62 @@ async function processWhiteBackgroundRemoval(
   const data = imgData.data;
   const totalPixels = w * h;
 
-  // 1. Fast perimeter check: if already transparent, skip flood-fill entirely & persist compact WebP to IndexedDB!
+  // 1. Fast perimeter analysis: detect Transparent vs White/Light-Gray vs Black/Dark-Navy backdrop
   let borderSamples = 0;
   let alreadyTransparentBorder = 0;
+  let whiteBorderCount = 0;
+  let darkBorderCount = 0;
+  let darkSumR = 0;
+  let darkSumG = 0;
+  let darkSumB = 0;
+
+  const sampleBorderPixel = (idx: number) => {
+    borderSamples += 1;
+    const p = idx * 4;
+    const r = data[p];
+    const g = data[p + 1];
+    const b = data[p + 2];
+    const a = data[p + 3];
+    if (a < 20) {
+      alreadyTransparentBorder += 1;
+      return;
+    }
+    if (isBorderWhiteOrLightGray(r, g, b, a)) {
+      whiteBorderCount += 1;
+    } else if (isBorderDarkOrBlackSample(r, g, b, a)) {
+      darkBorderCount += 1;
+      darkSumR += r;
+      darkSumG += g;
+      darkSumB += b;
+    }
+  };
+
   const stepX = Math.max(1, Math.floor(w / 32));
   const stepY = Math.max(1, Math.floor(h / 32));
   for (let x = 0; x < w; x += stepX) {
-    borderSamples += 2;
-    if (data[x * 4 + 3] < 20) alreadyTransparentBorder++;
-    if (data[((h - 1) * w + x) * 4 + 3] < 20) alreadyTransparentBorder++;
+    sampleBorderPixel(x);
+    sampleBorderPixel((h - 1) * w + x);
   }
   for (let y = 0; y < h; y += stepY) {
-    borderSamples += 2;
-    if (data[y * w * 4 + 3] < 20) alreadyTransparentBorder++;
-    if (data[(y * w + (w - 1)) * 4 + 3] < 20) alreadyTransparentBorder++;
+    sampleBorderPixel(y * w);
+    sampleBorderPixel(y * w + (w - 1));
   }
 
   const isAlreadyTransparent =
     borderSamples > 0 && alreadyTransparentBorder / borderSamples >= 0.65;
+  const opaqueBorderSamples = Math.max(1, borderSamples - alreadyTransparentBorder);
+  const bgMode: 'none' | 'white' | 'dark' = isAlreadyTransparent
+    ? 'none'
+    : whiteBorderCount / opaqueBorderSamples >= 0.42
+      ? 'white'
+      : darkBorderCount / opaqueBorderSamples >= 0.42
+        ? 'dark'
+        : 'none';
 
   let finalCanvas = canvas;
 
-  if (!isAlreadyTransparent) {
-    // 2. Edge-connected 4-neighbor BFS flood-fill for white/near-white background
+  if (bgMode === 'white') {
+    // 2A. Edge-connected 4-neighbor BFS flood-fill for white/near-white background
     const bgMask = new Uint8Array(totalPixels);
     const queue = new Int32Array(totalPixels);
     let head = 0;
@@ -426,7 +492,7 @@ async function processWhiteBackgroundRemoval(
         }
       }
 
-      // Two-pass anti-aliased edge halo defringing
+      // Two-pass anti-aliased white-edge halo defringing
       const fringe1 = new Uint8Array(totalPixels);
       for (let y = 1; y < h - 1; y++) {
         const row = y * w;
@@ -485,6 +551,195 @@ async function processWhiteBackgroundRemoval(
             if (lum >= 218 && maxC - minC <= 28) {
               const keep = Math.max(0, Math.min(1, (242 - lum) / 36));
               data[p + 3] = Math.round(a * keep);
+            }
+          }
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+    }
+  } else if (bgMode === 'dark' && darkBorderCount > 0) {
+    // 2B. Edge-connected 4-neighbor BFS flood-fill for Black / Dark-Navy backgrounds (orbs, items, glow sprites)
+    const bgR = Math.round(darkSumR / darkBorderCount);
+    const bgG = Math.round(darkSumG / darkBorderCount);
+    const bgB = Math.round(darkSumB / darkBorderCount);
+
+    const bgMask = new Uint8Array(totalPixels);
+    const queue = new Int32Array(totalPixels);
+    let head = 0;
+    let tail = 0;
+
+    const trySeedDark = (idx: number) => {
+      if (bgMask[idx] !== 0) return;
+      const p = idx * 4;
+      if (isDarkBackdropPixel(data[p], data[p + 1], data[p + 2], data[p + 3], bgR, bgG, bgB)) {
+        bgMask[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < w; x++) {
+      trySeedDark(x);
+      trySeedDark((h - 1) * w + x);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      trySeedDark(y * w);
+      trySeedDark(y * w + (w - 1));
+    }
+
+    if (tail > 0) {
+      while (head < tail) {
+        const idx = queue[head++];
+        const x = idx % w;
+        const y = (idx - x) / w;
+
+        if (x > 0) {
+          const n = idx - 1;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isDarkBackdropPixel(data[p], data[p + 1], data[p + 2], data[p + 3], bgR, bgG, bgB)) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (x < w - 1) {
+          const n = idx + 1;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isDarkBackdropPixel(data[p], data[p + 1], data[p + 2], data[p + 3], bgR, bgG, bgB)) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (y > 0) {
+          const n = idx - w;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isDarkBackdropPixel(data[p], data[p + 1], data[p + 2], data[p + 3], bgR, bgG, bgB)) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+        if (y < h - 1) {
+          const n = idx + w;
+          if (bgMask[n] === 0) {
+            const p = n * 4;
+            if (isDarkBackdropPixel(data[p], data[p + 1], data[p + 2], data[p + 3], bgR, bgG, bgB)) {
+              bgMask[n] = 1;
+              queue[tail++] = n;
+            }
+          }
+        }
+      }
+
+      for (let idx = 0; idx < totalPixels; idx++) {
+        if (bgMask[idx] === 1) {
+          data[idx * 4 + 3] = 0;
+        }
+      }
+
+      // Three-ring luminous halo un-premultiplication for seamless glowing orb/item edges
+      const fringe1 = new Uint8Array(totalPixels);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (bgMask[idx] === 1) continue;
+          if (
+            bgMask[idx - 1] === 1 ||
+            bgMask[idx + 1] === 1 ||
+            bgMask[idx - w] === 1 ||
+            bgMask[idx + w] === 1 ||
+            bgMask[idx - w - 1] === 1 ||
+            bgMask[idx - w + 1] === 1 ||
+            bgMask[idx + w - 1] === 1 ||
+            bgMask[idx + w + 1] === 1
+          ) {
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            const diffR = Math.max(0, r - bgR);
+            const diffG = Math.max(0, g - bgG);
+            const diffB = Math.max(0, b - bgB);
+            const signal = diffR > diffG ? (diffR > diffB ? diffR : diffB) : diffG > diffB ? diffG : diffB;
+            if (signal < 110) {
+              const keep = Math.max(0, Math.min(1, (signal - 10) / 96));
+              const alphaKeep = keep * (0.45 + 0.55 * keep);
+              data[p + 3] = Math.round(a * alphaKeep);
+              if (keep > 0.08 && keep < 0.98) {
+                const denom = Math.max(0.24, keep);
+                data[p] = Math.min(255, Math.round(diffR / denom));
+                data[p + 1] = Math.min(255, Math.round(diffG / denom));
+                data[p + 2] = Math.min(255, Math.round(diffB / denom));
+              }
+              fringe1[idx] = 1;
+            }
+          }
+        }
+      }
+
+      const fringe2 = new Uint8Array(totalPixels);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (bgMask[idx] === 1 || fringe1[idx] === 1) continue;
+          if (
+            fringe1[idx - 1] === 1 ||
+            fringe1[idx + 1] === 1 ||
+            fringe1[idx - w] === 1 ||
+            fringe1[idx + w] === 1
+          ) {
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            const diffR = Math.max(0, r - bgR);
+            const diffG = Math.max(0, g - bgG);
+            const diffB = Math.max(0, b - bgB);
+            const signal = diffR > diffG ? (diffR > diffB ? diffR : diffB) : diffG > diffB ? diffG : diffB;
+            if (signal < 82) {
+              const keep = Math.max(0, Math.min(1, (signal - 6) / 76));
+              data[p + 3] = Math.round(a * (0.25 + 0.75 * keep));
+              const denom = Math.max(0.42, keep);
+              data[p] = Math.min(255, Math.round(diffR / denom));
+              data[p + 1] = Math.min(255, Math.round(diffG / denom));
+              data[p + 2] = Math.min(255, Math.round(diffB / denom));
+              fringe2[idx] = 1;
+            }
+          }
+        }
+      }
+
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x;
+          if (bgMask[idx] === 1 || fringe1[idx] === 1 || fringe2[idx] === 1) continue;
+          if (
+            fringe2[idx - 1] === 1 ||
+            fringe2[idx + 1] === 1 ||
+            fringe2[idx - w] === 1 ||
+            fringe2[idx + w] === 1
+          ) {
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const a = data[p + 3];
+            const diffR = Math.max(0, r - bgR);
+            const diffG = Math.max(0, g - bgG);
+            const diffB = Math.max(0, b - bgB);
+            const signal = diffR > diffG ? (diffR > diffB ? diffR : diffB) : diffG > diffB ? diffG : diffB;
+            if (signal < 56) {
+              const keep = Math.max(0, Math.min(1, signal / 56));
+              data[p + 3] = Math.round(a * (0.45 + 0.55 * keep));
             }
           }
         }

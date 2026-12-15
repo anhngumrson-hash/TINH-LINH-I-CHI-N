@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, WifiOff } from 'lucide-react';
+import { ClassroomBlackoutOverlay } from './components/common/ClassroomFloatingDock';
 import { BattleStageScreen } from './components/screens/BattleStageScreen';
 import { MonsterDexScreen } from './components/screens/MonsterDexScreen';
 import { PartySetupScreen } from './components/screens/PartySetupScreen';
@@ -9,6 +10,7 @@ import { SettingsScreen } from './components/screens/SettingsScreen';
 import { ShopScreen } from './components/screens/ShopScreen';
 import { TITLE_MENU_ITEMS, TitleScreen } from './components/screens/TitleScreen';
 import { WorldMapScreen } from './components/screens/WorldMapScreen';
+import { buildRegionStages } from './components/world/StageSelectModal';
 import { ASSETS_CONFIG, getTeamMascot } from './config/assetsConfig';
 import {
   DEFAULT_ACTIVE_SELECTION,
@@ -32,12 +34,20 @@ import {
 import { imagePreloader } from './services/imagePreloader';
 import { listeningAudioService } from './services/listeningAudioService';
 import { questionDeck } from './services/questionDeck';
-import { DEFAULT_SAVE_DATA, loadSaveData, persistSaveData } from './services/saveStore';
+import {
+  DEFAULT_SAVE_DATA,
+  loadSaveData,
+  persistSaveData,
+  resetClassroomProgress,
+  SHOP_CATALOG,
+} from './services/saveStore';
 import {
   ActiveTestSelection,
   AudioSettings,
+  BattleStageLaunch,
   CaptureOrbTier,
   DriveSyncStatus,
+  MissedQuestionRecord,
   Monster,
   PartyConfig,
   PartyMatchState,
@@ -45,6 +55,7 @@ import {
   RegionId,
   SaveData,
   ScreenId,
+  SectionAccuracyMap,
   ShopItemId,
   TeachingSettings,
 } from './types/game';
@@ -56,16 +67,24 @@ interface AnimeToastState {
   text: string;
 }
 
+const BASIC_ORB_UNIT_PRICE =
+  SHOP_CATALOG.find((item) => item.id === 'orb')?.price ?? 45;
+const AUTO_BUY_ORB_PACK_SIZE = 5;
+
 export default function App() {
   const driveAssetsVersion = useDriveAssetsVersion();
   const [save, setSave] = useState<SaveData>(() => loadSaveData());
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
   const [screen, setScreen] = useState<ScreenId>('title');
   const [titleFocusIndex, setTitleFocusIndex] = useState<number>(0);
   const [mapFocusIndex, setMapFocusIndex] = useState<number>(0);
   const [battleMode, setBattleMode] = useState<'solo' | 'party'>('solo');
   const [activeBattleRegion, setActiveBattleRegion] = useState<RegionId | 'all'>('forest');
+  const [activeStageLaunch, setActiveStageLaunch] = useState<BattleStageLaunch | null>(null);
   const [partyMatch, setPartyMatch] = useState<PartyMatchState | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [blackout, setBlackout] = useState<boolean>(false);
   const [progressVersion, setProgressVersion] = useState<number>(0);
   const [driveStatus, setDriveStatus] = useState<DriveSyncStatus>(() =>
     createInitialDriveStatus(save.questionBank)
@@ -79,6 +98,7 @@ export default function App() {
     useItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => void;
     confirmContinue: () => void;
     readQuestion: () => void;
+    toggleExplain: () => void;
     togglePassageZoom: () => void;
     toggleTranscript: () => void;
     teacherAdjustTeamScore: (teamIndex: 0 | 1, delta: number) => void;
@@ -409,19 +429,10 @@ export default function App() {
   const handleResetSessionKeepTests = useCallback(() => {
     questionDeck.resetHistory();
     setProgressVersion((v) => v + 1);
-    setSave((prev) => ({
-      ...prev,
-      gold: DEFAULT_SAVE_DATA.gold,
-      exp: DEFAULT_SAVE_DATA.exp,
-      hearts: DEFAULT_SAVE_DATA.maxHearts,
-      maxHearts: DEFAULT_SAVE_DATA.maxHearts,
-      inventory: { ...DEFAULT_SAVE_DATA.inventory },
-      captured: {},
-      stats: { ...DEFAULT_SAVE_DATA.stats },
-    }));
+    setSave((prev) => resetClassroomProgress(prev));
     showAnimeToast(
       'ok',
-      'Đã reset Vàng, Tim & Bộ sưu tập Tinh Linh về ban đầu (giữ nguyên toàn bộ kho đề)!'
+      'Đã reset Tiến Độ Lớp Học (chặng, tinh linh, vàng) — giữ nguyên 100% cài đặt hệ thống & kho đề!'
     );
   }, [showAnimeToast]);
 
@@ -507,7 +518,26 @@ export default function App() {
     []
   );
 
-  // Enter Solo Region: automatically refill Orbs to at least 5 + restore full Hearts
+  // Launch a specific Stage / Quick 15 / Full Test / Solo Redemption from WorldMap Stage Select
+  const handleLaunchStage = useCallback((launch: BattleStageLaunch) => {
+    const baseKey = getSelectionKey(saveRef.current.activeSelection);
+    questionDeck.resetHistory(`${baseKey}::${launch.stageId}`);
+    setSave((prev) => ({
+      ...prev,
+      hearts: prev.maxHearts,
+      inventory: {
+        ...prev.inventory,
+        orbs: Math.max(5, prev.inventory.orbs),
+      },
+    }));
+    setBattleMode('solo');
+    setActiveBattleRegion(launch.regionId);
+    setActiveStageLaunch(launch);
+    setPartyMatch(null);
+    setScreen('battle');
+  }, []);
+
+  // Enter Solo Region directly (e.g., Quick Play from Title Screen opens full region or Stage 1)
   const enterSoloRegion = useCallback((regionId: RegionId) => {
     setSave((prev) => ({
       ...prev,
@@ -519,6 +549,7 @@ export default function App() {
     }));
     setBattleMode('solo');
     setActiveBattleRegion(regionId);
+    setActiveStageLaunch(null);
     setPartyMatch(null);
     setScreen('battle');
   }, []);
@@ -527,14 +558,134 @@ export default function App() {
     enterSoloRegion(REGIONS[mapFocusIndex]?.id ?? 'forest');
   }, [enterSoloRegion, mapFocusIndex]);
 
-  // Start Party 2-Team Match (seamless through active test without resetting solo progress unless desired)
+  // Record completed Solo Stage in TINHLINH_PROGRESS_V1
+  const handleRecordStageComplete = useCallback(
+    (stageKey: string, score: number, accuracy: number) => {
+      const now = new Date().toLocaleDateString('vi-VN');
+      setSave((prev) => {
+        const existing = prev.stageProgress?.[stageKey];
+        return {
+          ...prev,
+          stageProgress: {
+            ...(prev.stageProgress ?? {}),
+            [stageKey]: {
+              stageKey,
+              completed: true,
+              bestScore: Math.max(existing?.bestScore ?? 0, score),
+              accuracy: Math.max(existing?.accuracy ?? 0, accuracy),
+              completedAt: now,
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  // Advance directly to next 12-question Stage in the same region
+  const handleLaunchNextStage = useCallback(() => {
+    if (!activeStageLaunch || activeStageLaunch.stageIndex === undefined) return;
+    const baseKey = getSelectionKey(saveRef.current.activeSelection);
+    const targetRegion: RegionId =
+      activeStageLaunch.regionId === 'all' ? 'forest' : activeStageLaunch.regionId;
+    const stages = buildRegionStages(activeQuestionPool, targetRegion, baseKey);
+    const nextStage = stages[activeStageLaunch.stageIndex + 1];
+    if (!nextStage) {
+      setScreen('world_map');
+      return;
+    }
+    handleLaunchStage({
+      regionId: targetRegion,
+      mode: 'stage',
+      stageId: nextStage.stageId,
+      stageKey: nextStage.stageKey,
+      stageLabel: `${nextStage.title} · ${nextStage.subtitle}`,
+      stageIndex: nextStage.index,
+      totalStages: stages.length,
+      isBossStage: nextStage.isBossStage,
+      customQuestions: nextStage.questions,
+    });
+  }, [activeQuestionPool, activeStageLaunch, handleLaunchStage]);
+
+  // Launch Solo Redemption Round (Vòng Phục Thù) for missed questions
+  const handleStartSoloRedemption = useCallback(
+    (
+      missed: MissedQuestionRecord[],
+      _sectionStats: SectionAccuracyMap,
+      _score: number
+    ) => {
+      if (missed.length === 0) return;
+      const targetRegion: RegionId =
+        activeBattleRegion === 'all' ? 'forest' : activeBattleRegion;
+      handleLaunchStage({
+        regionId: targetRegion,
+        mode: 'redemption',
+        stageId: `redemption_${Date.now()}`,
+        stageLabel: `Vòng Phục Thù (${missed.length} Tinh Linh)`,
+        isRedemption: true,
+        customQuestions: missed.map((m) => m.question),
+        customMonsterIds: missed.map((m) => m.monsterId),
+      });
+      showAnimeToast(
+        'ok',
+        `⚔️ Bắt đầu Vòng Phục Thù — giải cứu ${missed.length} Tinh Linh vừa trượt (+100 điểm/con)!`
+      );
+    },
+    [activeBattleRegion, handleLaunchStage, showAnimeToast]
+  );
+
+  // Launch Party Redemption Round from Victory Podium
+  const handleStartPartyRedemption = useCallback(() => {
+    if (!partyMatch || !partyMatch.missedItems || partyMatch.missedItems.length === 0) return;
+    const missed = partyMatch.missedItems;
+    const targetRegion: RegionId =
+      partyMatch.config.regionMode === 'all' ? 'forest' : partyMatch.config.regionMode;
+
+    const launch: BattleStageLaunch = {
+      regionId: targetRegion,
+      mode: 'redemption',
+      stageId: `party_redemption_${Date.now()}`,
+      stageLabel: `Vòng Phục Thù (${missed.length} Tinh Linh)`,
+      isRedemption: true,
+      customQuestions: missed.map((m) => m.question),
+      customMonsterIds: missed.map((m) => m.monsterId),
+    };
+    setActiveStageLaunch(launch);
+    setPartyMatch((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        isRedemption: true,
+        missedItems: [],
+        suddenDeath: false,
+        suddenDeathWinnerId: undefined,
+        tieBreakReason: undefined,
+      };
+    });
+    setBattleMode('party');
+    setScreen('battle');
+    showAnimeToast(
+      'ok',
+      `⚔️ VÒNG PHỤC THÙ 2 ĐỘI! Trả lời đúng các câu vừa sai để giải cứu ${missed.length} Tinh Linh (+100đ giải cứu)!`
+    );
+  }, [partyMatch, showAnimeToast]);
+
+  // Start Party 2-Team Match (saves team config in TINHLINH_PREFS_V1)
   const handleStartPartyMatch = useCallback((config: PartyConfig) => {
+    setSave((prev) => ({
+      ...prev,
+      partyPrefs: config,
+    }));
     const mascot1 = getTeamMascot(config.team1MascotId);
     const mascot2 = getTeamMascot(config.team2MascotId);
     const initialMatch: PartyMatchState = {
       config,
       currentRound: 1,
       activeTeamIndex: 0,
+      turnMode: 'rotate',
+      missedItems: [],
+      sectionStats: {},
+      isRedemption: false,
       suddenDeath: false,
       suddenDeathWinnerId: undefined,
       tieBreakReason: undefined,
@@ -571,16 +722,19 @@ export default function App() {
     };
     setBattleMode('party');
     setActiveBattleRegion(config.regionMode);
+    setActiveStageLaunch(null);
     setPartyMatch(initialMatch);
     setScreen('battle');
   }, []);
 
   // Sudden Death Tie-Breaker: 1 decisive question — first team to answer right wins immediately!
   const handleStartSuddenDeath = useCallback(() => {
+    setActiveStageLaunch(null);
     setPartyMatch((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
+        isRedemption: false,
         suddenDeath: true,
         suddenDeathWinnerId: undefined,
         tieBreakReason: undefined,
@@ -610,73 +764,116 @@ export default function App() {
     audioEngine.playSfx('capture_success');
   }, []);
 
-  // Solo Battle Resource & Progression Callbacks
+  // Solo Battle Resource & Progression Callbacks (keep saveRef synced for same-tick auto-buy checks)
   const handleConsumeOrb = useCallback((tier: CaptureOrbTier = 'basic') => {
-    setSave((prev) => {
-      if (tier === 'master' && prev.inventory.master_orb > 0) {
-        return {
-          ...prev,
-          inventory: { ...prev.inventory, master_orb: Math.max(0, prev.inventory.master_orb - 1) },
-        };
-      }
-      if (tier === 'great' && prev.inventory.great_orb > 0) {
-        return {
-          ...prev,
-          inventory: { ...prev.inventory, great_orb: Math.max(0, prev.inventory.great_orb - 1) },
-        };
-      }
-      return {
+    const prev = saveRef.current;
+    let next: SaveData;
+    if (tier === 'master' && prev.inventory.master_orb > 0) {
+      next = {
+        ...prev,
+        inventory: { ...prev.inventory, master_orb: Math.max(0, prev.inventory.master_orb - 1) },
+      };
+    } else if (tier === 'great' && prev.inventory.great_orb > 0) {
+      next = {
+        ...prev,
+        inventory: { ...prev.inventory, great_orb: Math.max(0, prev.inventory.great_orb - 1) },
+      };
+    } else {
+      next = {
         ...prev,
         inventory: { ...prev.inventory, orbs: Math.max(0, prev.inventory.orbs - 1) },
       };
-    });
+    }
+    saveRef.current = next;
+    setSave(next);
   }, []);
 
   const handleConsumeHeart = useCallback(() => {
-    setSave((prev) => ({
+    const prev = saveRef.current;
+    const next: SaveData = {
       ...prev,
       hearts: Math.max(0, prev.hearts - 1),
-    }));
+    };
+    saveRef.current = next;
+    setSave(next);
+  }, []);
+
+  const handleAutoBuyBasicOrbs = useCallback((): {
+    bought: number;
+    totalCost: number;
+    remainingGold: number;
+  } => {
+    const current = saveRef.current;
+    const totalOrbs =
+      current.inventory.orbs +
+      current.inventory.great_orb +
+      current.inventory.master_orb;
+    if (totalOrbs > 0 || current.hearts <= 0 || current.gold < BASIC_ORB_UNIT_PRICE) {
+      return { bought: 0, totalCost: 0, remainingGold: current.gold };
+    }
+    const affordable = Math.min(
+      AUTO_BUY_ORB_PACK_SIZE,
+      Math.floor(current.gold / BASIC_ORB_UNIT_PRICE)
+    );
+    if (affordable <= 0) {
+      return { bought: 0, totalCost: 0, remainingGold: current.gold };
+    }
+    const totalCost = affordable * BASIC_ORB_UNIT_PRICE;
+    const next: SaveData = {
+      ...current,
+      gold: current.gold - totalCost,
+      inventory: {
+        ...current.inventory,
+        orbs: current.inventory.orbs + affordable,
+      },
+    };
+    saveRef.current = next;
+    setSave(next);
+    return { bought: affordable, totalCost, remainingGold: next.gold };
   }, []);
 
   const handleConsumeSupportItem = useCallback(
     (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>): boolean => {
-      if (save.inventory[item] <= 0) return false;
-      setSave((prev) => ({
+      if (saveRef.current.inventory[item] <= 0) return false;
+      const prev = saveRef.current;
+      const next: SaveData = {
         ...prev,
         inventory: { ...prev.inventory, [item]: Math.max(0, prev.inventory[item] - 1) },
-      }));
+      };
+      saveRef.current = next;
+      setSave(next);
       return true;
     },
-    [save.inventory]
+    []
   );
 
   const handleRecordCapture = useCallback(
     (monster: Monster, goldEarned: number, expEarned: number, newCombo: number) => {
       const today = new Date().toLocaleDateString('vi-VN');
-      setSave((prev) => {
-        const existing = prev.captured[monster.id];
-        return {
-          ...prev,
-          gold: prev.gold + goldEarned,
-          exp: prev.exp + expEarned,
-          captured: {
-            ...prev.captured,
-            [monster.id]: {
-              monsterId: monster.id,
-              capturedCount: (existing?.capturedCount ?? 0) + 1,
-              firstCapturedAt: existing?.firstCapturedAt ?? today,
-              evolved: existing?.evolved ?? false,
-            },
+      const prev = saveRef.current;
+      const existing = prev.captured[monster.id];
+      const next: SaveData = {
+        ...prev,
+        gold: prev.gold + goldEarned,
+        exp: prev.exp + expEarned,
+        captured: {
+          ...prev.captured,
+          [monster.id]: {
+            monsterId: monster.id,
+            capturedCount: (existing?.capturedCount ?? 0) + 1,
+            firstCapturedAt: existing?.firstCapturedAt ?? today,
+            evolved: existing?.evolved ?? false,
           },
-          stats: {
-            ...prev.stats,
-            bestCombo: Math.max(prev.stats.bestCombo, newCombo),
-            bossesDefeated:
-              prev.stats.bossesDefeated + (monster.rarity === 'legendary' ? 1 : 0),
-          },
-        };
-      });
+        },
+        stats: {
+          ...prev.stats,
+          bestCombo: Math.max(prev.stats.bestCombo, newCombo),
+          bossesDefeated:
+            prev.stats.bossesDefeated + (monster.rarity === 'legendary' ? 1 : 0),
+        },
+      };
+      saveRef.current = next;
+      setSave(next);
     },
     []
   );
@@ -692,6 +889,31 @@ export default function App() {
       },
     }));
   }, []);
+
+  // In-Battle Evolution Unlock (marks evolved: true in Dex & awards bonus EXP)
+  const handleRecordInBattleEvolution = useCallback(
+    (monster: Monster, bonusScore: number) => {
+      const today = new Date().toLocaleDateString('vi-VN');
+      const prev = saveRef.current;
+      const existing = prev.captured[monster.id];
+      const next: SaveData = {
+        ...prev,
+        exp: prev.exp + bonusScore,
+        captured: {
+          ...prev.captured,
+          [monster.id]: {
+            monsterId: monster.id,
+            capturedCount: Math.max(1, existing?.capturedCount ?? 1),
+            firstCapturedAt: existing?.firstCapturedAt ?? today,
+            evolved: true,
+          },
+        },
+      };
+      saveRef.current = next;
+      setSave(next);
+    },
+    []
+  );
 
   // Dex Evolution
   const handleEvolveMonster = useCallback(
@@ -732,6 +954,18 @@ export default function App() {
   // Unified Keyboard + Gamepad Action Router
   const handleGlobalControl = useCallback(
     (action: GameControlAction) => {
+      if (action === 'toggle_blackout') {
+        audioEngine.playSfx('click');
+        setBlackout((v) => !v);
+        return;
+      }
+      if (blackout) {
+        if (action === 'cancel') {
+          audioEngine.playSfx('click');
+          setBlackout(false);
+        }
+        return;
+      }
       if (action === 'fullscreen') {
         handleToggleFullscreen();
         return;
@@ -799,6 +1033,7 @@ export default function App() {
         }
         if (!ctrl) return;
         if (action === 'read_tts') ctrl.readQuestion();
+        else if (action === 'toggle_explain') ctrl.toggleExplain();
         else if (action === 'toggle_passage_zoom') ctrl.togglePassageZoom();
         else if (action === 'toggle_transcript') ctrl.toggleTranscript();
         else if (action === 'teacher_bonus_t1') ctrl.teacherAdjustTeamScore(0, 50);
@@ -815,6 +1050,7 @@ export default function App() {
         else if (action === 'item_hint') ctrl.useItem('hint_lens');
         else if (action === 'item_combo_shield') ctrl.useItem('combo_shield');
         else if (action === 'item_double_score') ctrl.useItem('double_score');
+        else if (action === 'item_evolution_stone') ctrl.useItem('evolution_stone');
         else if (action === 'confirm') ctrl.confirmContinue();
         return;
       }
@@ -826,6 +1062,7 @@ export default function App() {
     },
     [
       battleMode,
+      blackout,
       enterSoloRegion,
       handleQuickSoloPlay,
       handleToggleFullscreen,
@@ -872,7 +1109,7 @@ export default function App() {
           progressVersion={progressVersion}
           focusedRegionIndex={mapFocusIndex}
           onFocusRegionChange={setMapFocusIndex}
-          onSelectRegion={enterSoloRegion}
+          onLaunchStage={handleLaunchStage}
           onChangeActiveSelection={handleChangeActiveSelection}
           onToggleQuestionOrder={handleToggleQuestionOrder}
           onResetProgress={handleResetActiveTestProgress}
@@ -907,10 +1144,12 @@ export default function App() {
           save={save}
           match={partyMatch}
           onPlayAgain={() => handleStartPartyMatch(partyMatch.config)}
+          onStartRedemption={handleStartPartyRedemption}
           onStartSuddenDeath={handleStartSuddenDeath}
           onResolveTieBySubstats={handleResolveTieBySubstats}
           onChangeSetup={() => setScreen('party_setup')}
           onGoHome={() => setScreen('title')}
+          onShowToast={showAnimeToast}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           onToggleMute={handleToggleMute}
@@ -921,19 +1160,25 @@ export default function App() {
     if (screen === 'battle') {
       return (
         <BattleStageScreen
-          key={`${battleMode}_${activeBattleRegion}_${save.activeSelection.className}_${save.activeSelection.testName}_${partyMatch?.suddenDeath ? 'sd' : 'reg'}`}
+          key={`${battleMode}_${activeBattleRegion}_${activeStageLaunch?.stageId ?? 'free'}_${save.activeSelection.className}_${save.activeSelection.testName}_${partyMatch?.suddenDeath ? 'sd' : 'reg'}_${partyMatch?.isRedemption ? 'red' : 'std'}`}
           mode={battleMode}
           regionId={activeBattleRegion}
           save={save}
           activeQuestionPool={activeQuestionPool}
+          stageLaunch={activeStageLaunch}
           partyMatch={partyMatch}
           onUpdatePartyMatch={setPartyMatch}
           onFinishPartyMatch={(finalMatch) => {
             setPartyMatch(finalMatch);
             setScreen('party_victory');
           }}
+          onCompleteStage={handleRecordStageComplete}
+          onLaunchNextStage={handleLaunchNextStage}
+          onStartSoloRedemption={handleStartSoloRedemption}
+          onRecordEvolution={handleRecordInBattleEvolution}
           onShowToast={showAnimeToast}
           onConsumeOrb={handleConsumeOrb}
+          onAutoBuyBasicOrbs={handleAutoBuyBasicOrbs}
           onConsumeHeart={handleConsumeHeart}
           onConsumeSupportItem={handleConsumeSupportItem}
           onRecordCapture={handleRecordCapture}
@@ -1010,6 +1255,7 @@ export default function App() {
           setProgressVersion((v) => v + 1);
           setSave(data);
         }}
+        onResetClassProgress={handleResetSessionKeepTests}
         onResetAllProgress={() => {
           questionDeck.resetHistory();
           setProgressVersion((v) => v + 1);
@@ -1027,7 +1273,10 @@ export default function App() {
     <div className="relative h-screen w-screen overflow-hidden">
       {renderScreen()}
 
-      {/* 4-Second Anime Floating Toast Notification for Google Drive Sync */}
+      {/* Classroom Focus Blackout Screen ([B] or Presenter Clicker [.]) */}
+      {blackout && <ClassroomBlackoutOverlay onDismiss={() => setBlackout(false)} />}
+
+      {/* 4-Second Anime Floating Toast Notification */}
       {toast && (
         <div
           key={toast.id}

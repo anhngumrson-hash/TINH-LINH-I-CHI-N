@@ -66,7 +66,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 Cửa Hàng Trang Bị Tinh Linh
               </h1>
               <p className="text-sm xl:text-base text-slate-300 mt-0.5">
-                Nâng cấp 3 cấp Cầu Thu Phục &amp; 5 Vật Phẩm Trợ Giúp chiến thuật cho mọi trận đấu
+                Nâng cấp 3 cấp Cầu Thu Phục, Đá Tiến Hóa &amp; 5 Vật Phẩm Trợ Giúp chiến thuật cho mọi trận đấu
               </p>
             </div>
             <div className="flex items-center gap-4">
@@ -113,8 +113,8 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               </div>
             </div>
 
-            {/* Right 9 Cols: 4x2 Item Counter (8 Items, Zero Scroll) */}
-            <div className="col-span-9 grid grid-cols-4 grid-rows-2 gap-3 min-h-0">
+            {/* Right 9 Cols: 3x3 Item Counter (9 Items including Đá Tiến Hóa, Zero Scroll) */}
+            <div className="col-span-9 grid grid-cols-3 grid-rows-3 gap-2.5 min-h-0">
               {SHOP_CATALOG.map((item) => {
                 const owned = getOwnedCount(item.id);
                 const canAfford = save.gold >= item.price;
@@ -122,7 +122,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="anime-glass clip-angled relative flex flex-col justify-between p-3.5 xl:p-4 border border-slate-700/70 min-h-0"
+                    className="anime-glass clip-angled relative flex flex-col justify-between p-3 xl:p-3.5 border border-slate-700/75 hover:border-sky-400/50 transition-colors min-h-0"
                   >
                     {lastBought && lastBought.id === item.id && (
                       <span
@@ -133,30 +133,36 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       </span>
                     )}
 
-                    <div className="flex flex-col items-center text-center gap-2 min-h-0">
-                      <div className="relative flex h-14 w-14 xl:h-16 xl:w-16 shrink-0 items-center justify-center rounded-xl bg-slate-950/85 border border-slate-700/80 shadow-inner">
-                        <ItemSprite itemId={item.id} className="h-11 w-11 xl:h-12 xl:w-12" />
-                        <span className="absolute -right-2 -top-2 rounded-md bg-slate-900 border border-slate-600 px-1.5 py-0.5 font-display text-[10px] font-black text-sky-300 tabular-nums">
-                          ×{owned}
-                        </span>
+                    <div className="flex items-start gap-3 min-h-0">
+                      <div className="relative flex h-12 w-12 xl:h-14 xl:w-14 shrink-0 items-center justify-center rounded-xl bg-slate-950/85 border border-slate-700/80 shadow-inner">
+                        <ItemSprite itemId={item.id} className="h-9 w-9 xl:h-11 xl:w-11" />
                       </div>
 
-                      <div className="w-full">
-                        <div className="flex items-center justify-center gap-1.5">
-                          <h3 className="font-display text-sm xl:text-base font-extrabold text-white leading-tight">
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="flex items-center justify-between gap-1.5 text-[10px] xl:text-[11px] font-extrabold">
+                          <span className="text-sky-300 truncate">{item.roleTip}</span>
+                          <span
+                            className={`font-display tabular-nums shrink-0 ${
+                              owned > 0 ? 'text-emerald-300' : 'text-slate-400'
+                            }`}
+                          >
+                            Túi: ×{owned}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <h3 className="font-display text-sm xl:text-base font-extrabold text-white leading-tight truncate">
                             {item.name}
                           </h3>
                           {item.shortHotkey && (
-                            <span className="font-display text-[11px] font-black text-amber-300">
+                            <span className="font-display text-[11px] font-black text-amber-300 shrink-0">
                               [{item.shortHotkey}]
                             </span>
                           )}
                         </div>
+                        <p className="mt-0.5 text-[11px] xl:text-xs text-slate-300 leading-snug line-clamp-2">
+                          {item.description}
+                        </p>
                       </div>
-
-                      <p className="text-[11px] xl:text-xs text-slate-300 leading-snug">
-                        {item.description}
-                      </p>
                     </div>
 
                     <button
@@ -170,7 +176,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     >
                       <span className="flex items-center gap-1.5">
                         <ShoppingBag className="juice-badge h-3.5 w-3.5" />
-                        <span>Mua</span>
+                        <span>{canAfford ? 'Mua thêm' : 'Chưa đủ Vàng'}</span>
                       </span>
                       <span className="flex items-center gap-1 font-display tabular-nums">
                         <Coins className="h-3.5 w-3.5" />

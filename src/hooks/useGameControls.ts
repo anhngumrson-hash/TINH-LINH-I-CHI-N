@@ -20,7 +20,10 @@ export type GameControlAction =
   | 'item_hint'
   | 'item_combo_shield'
   | 'item_double_score'
+  | 'item_evolution_stone'
   | 'read_tts'
+  | 'toggle_explain'
+  | 'toggle_blackout'
   | 'toggle_passage_zoom'
   | 'toggle_transcript'
   | 'teacher_bonus_t1'
@@ -34,8 +37,10 @@ interface UseGameControlsOptions {
 }
 
 /**
- * Hệ thống điều khiển hợp nhất: Bàn phím (Laptop) + Gamepad API (Tivi).
- * Bổ sung phím [R] đọc phát âm Tiếng Anh (TTS) và tự bỏ qua phím chữ khi đang nhập liệu.
+ * Hệ thống điều khiển hợp nhất chuẩn Tivi Lớp Học:
+ * - Bàn phím không dây & Bút trình chiếu (PageDown, B / . Màn che Tập Trung).
+ * - 1/2/3/4 chọn đáp án A/B/C/D, E mở/đóng Giải thích cỡ đại, R phát lại Audio từ đầu / TTS.
+ * - Tự động bỏ qua khi đang gõ trong input/textarea/select.
  */
 export function useGameControls({ isBattleAnswerMode = false, onAction }: UseGameControlsOptions) {
   const callbackRef = useRef(onAction);
@@ -79,12 +84,18 @@ export function useGameControls({ isBattleAnswerMode = false, onAction }: UseGam
         callbackRef.current('mute');
         return;
       }
+      // B (không giữ Shift) hoặc dấu chấm (.) của bút trình chiếu Logitech -> Màn che Tập Trung
+      if ((key === 'b' && !e.shiftKey) || e.key === '.') {
+        e.preventDefault();
+        callbackRef.current('toggle_blackout');
+        return;
+      }
       if (key === 'escape') {
         e.preventDefault();
         callbackRef.current('cancel');
         return;
       }
-      if (key === 'enter' || key === ' ') {
+      if (key === 'enter' || key === ' ' || key === 'pagedown') {
         e.preventDefault();
         callbackRef.current('confirm');
         return;
@@ -131,69 +142,81 @@ export function useGameControls({ isBattleAnswerMode = false, onAction }: UseGam
           callbackRef.current('toggle_transcript');
           return;
         }
+        if (key === 'e') {
+          e.preventDefault();
+          callbackRef.current('toggle_explain');
+          return;
+        }
         if (key === 'r') {
           e.preventDefault();
           callbackRef.current('read_tts');
           return;
         }
-        if (key === 'a') {
+        // Đáp án A/B/C/D: phím số 1, 2, 3, 4 (và A, Shift+B, C, D)
+        if (key === '1' || key === 'a') {
           e.preventDefault();
           callbackRef.current('ans_0');
           return;
         }
-        if (key === 'b') {
+        if (key === '2' || (key === 'b' && e.shiftKey)) {
           e.preventDefault();
           callbackRef.current('ans_1');
           return;
         }
-        if (key === 'c') {
+        if (key === '3' || key === 'c') {
           e.preventDefault();
           callbackRef.current('ans_2');
           return;
         }
-        if (key === 'd') {
+        if (key === '4' || key === 'd') {
           e.preventDefault();
           callbackRef.current('ans_3');
           return;
         }
-        if (key === '1' || key === 'q') {
+        // Thanh vật phẩm & trợ giúp
+        if (key === 'q') {
           e.preventDefault();
           callbackRef.current('item_q');
           return;
         }
-        if (key === '2' || key === 'w') {
+        if (key === 'w') {
           e.preventDefault();
           callbackRef.current('item_w');
           return;
         }
-        if (key === '3' || key === 'e') {
+        if (key === 'o') {
           e.preventDefault();
           callbackRef.current('item_e');
           return;
         }
-        if (key === '4' || key === 'z') {
+        if (key === 'z') {
           e.preventDefault();
           callbackRef.current('item_fifty');
           return;
         }
-        if (key === '5' || key === 'x') {
+        if (key === 'x') {
           e.preventDefault();
           callbackRef.current('item_time');
           return;
         }
-        if (key === '6' || key === 'g') {
+        if (key === 'g') {
           e.preventDefault();
           callbackRef.current('item_hint');
           return;
         }
-        if (key === '7' || key === 'v') {
+        if (key === 'v') {
           e.preventDefault();
           callbackRef.current('item_combo_shield');
           return;
         }
-        if (key === '8' || key === 'n') {
+        if (key === 'n') {
           e.preventDefault();
           callbackRef.current('item_double_score');
+          return;
+        }
+        if (key === 'u') {
+          e.preventDefault();
+          callbackRef.current('item_evolution_stone');
           return;
         }
       }

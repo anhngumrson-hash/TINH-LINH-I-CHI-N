@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Award,
+  Camera,
   Crown,
   Flame,
   Home,
@@ -18,6 +19,7 @@ import { MONSTER_MAP } from '../../data/monsters';
 import { audioEngine } from '../../services/audioEngine';
 import { PartyMatchState, PartyTeam, SaveData } from '../../types/game';
 import { countCapturedBosses } from '../../utils/scoringEngine';
+import { exportZaloSummaryPng } from '../../utils/zaloReportCanvas';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
 import { TeamMascotArtwork } from '../art/TeamMascotArtwork';
@@ -27,10 +29,12 @@ interface PartyVictoryScreenProps {
   save: SaveData;
   match: PartyMatchState;
   onPlayAgain: () => void;
+  onStartRedemption?: () => void;
   onStartSuddenDeath: () => void;
   onResolveTieBySubstats: () => void;
   onChangeSetup: () => void;
   onGoHome: () => void;
+  onShowToast?: (type: 'ok' | 'warn', text: string) => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onToggleMute: () => void;
@@ -62,10 +66,12 @@ export const PartyVictoryScreen: React.FC<PartyVictoryScreenProps> = ({
   save,
   match,
   onPlayAgain,
+  onStartRedemption,
   onStartSuddenDeath,
   onResolveTieBySubstats,
   onChangeSetup,
   onGoHome,
+  onShowToast,
   isFullscreen,
   onToggleFullscreen,
   onToggleMute,
@@ -537,18 +543,95 @@ export const PartyVictoryScreen: React.FC<PartyVictoryScreenProps> = ({
                   Chưa thu phục được Tinh Linh nào trong trận này — hãy thử sức lại nhé!
                 </div>
               )}
+              {/* Compact Per-Section Skill Accuracy Strip (Flags < 70% as "Cần ôn thêm") */}
+              {match.sectionStats && Object.keys(match.sectionStats).length > 0 && (
+                <div className="mt-2 pt-2 border-t border-slate-700/70 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-sky-300 shrink-0">
+                    Kỹ năng:
+                  </span>
+                  {Object.entries(match.sectionStats).map(([sec, st]) => {
+                    const pct = st.total > 0 ? Math.round((st.correct / st.total) * 100) : 100;
+                    const needsReview = pct < 70;
+                    return (
+                      <span
+                        key={sec}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                          needsReview
+                            ? 'border-rose-400/70 bg-rose-950/70 text-rose-200'
+                            : 'border-emerald-400/55 bg-emerald-950/60 text-emerald-200'
+                        }`}
+                      >
+                        {sec}: {pct}% ({st.correct}/{st.total})
+                        {needsReview ? ' · Cần ôn thêm' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Bottom Tactile 3D Actions */}
-          <div className="flex items-center justify-center gap-3.5 shrink-0 pb-1">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 xl:gap-3 shrink-0 pb-1">
+            {(match.missedItems?.length ?? 0) > 0 && onStartRedemption && (
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.playSfx('boss_cutin');
+                  onStartRedemption();
+                }}
+                className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-rose-500 via-orange-500 to-amber-400 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                style={{ '--cta-ledge': '#9f1239' } as React.CSSProperties}
+              >
+                <Swords className="h-5 w-5" />
+                <span>Vòng Phục Thù (Giải Cứu {match.missedItems?.length} Tinh Linh)</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playSfx('capture_success');
+                const sorted = [...match.teams].sort((a, b) => b.score - a.score);
+                exportZaloSummaryPng({
+                  lessonTitle: `${save.activeSelection.className} · ${save.activeSelection.testName}`,
+                  stageLabel: match.stageLabel || `Thi Đấu 2 Đội (${match.config.totalRounds} câu)`,
+                  modeLabel:
+                    match.turnMode === 'all_team' ? 'ĐỒNG LOẠT CẢ LỚP' : 'ĐỐI KHÁNG 2 ĐỘI',
+                  entries: sorted.map((tm) => {
+                    const st = getTeamStats(tm);
+                    const msc = getTeamMascot(tm.mascotId);
+                    return {
+                      name: tm.name,
+                      score: tm.score,
+                      capturedCount: tm.capturedCount,
+                      accuracy: st.accuracy,
+                      maxStreak: st.maxCombo,
+                      accentColor: msc.primaryColor,
+                      subtitle: msc.name,
+                    };
+                  }),
+                  sectionStats: match.sectionStats ?? {},
+                });
+                onShowToast?.(
+                  'ok',
+                  '📸 Đã tải ảnh tổng kết Tong_Ket_Tinh_Linh_Dai_Chien.png sẵn sàng gửi Zalo!'
+                );
+              }}
+              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-emerald-400 to-cyan-300 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
+              style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
+            >
+              <Camera className="h-5 w-5" />
+              <span>Tải Ảnh Tổng Kết Gửi Zalo (.PNG)</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 audioEngine.playSfx('click');
                 onPlayAgain();
               }}
-              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-amber-400 to-orange-500 px-6 py-2.5 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap"
+              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
               style={{ '--cta-ledge': '#b45309' } as React.CSSProperties}
             >
               <RotateCcw className="h-5 w-5" />
@@ -560,11 +643,11 @@ export const PartyVictoryScreen: React.FC<PartyVictoryScreenProps> = ({
                 audioEngine.playSfx('click');
                 onChangeSetup();
               }}
-              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-sky-500 hover:bg-sky-400 px-6 py-2.5 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap"
+              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-sky-500 hover:bg-sky-400 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
               style={{ '--cta-ledge': '#0369a1' } as React.CSSProperties}
             >
               <SlidersHorizontal className="h-5 w-5" />
-              <span>Đổi Đề / Thiết Lập Mới</span>
+              <span>Đổi Đề / Thiết Lập</span>
             </button>
             <button
               type="button"
@@ -572,11 +655,11 @@ export const PartyVictoryScreen: React.FC<PartyVictoryScreenProps> = ({
                 audioEngine.playSfx('click');
                 onGoHome();
               }}
-              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-slate-900/90 border border-slate-500 px-6 py-2.5 text-base xl:text-lg font-bold text-slate-100 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+              className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-slate-900/90 border border-slate-500 px-5 py-2.5 text-sm xl:text-base font-bold text-slate-100 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
               style={{ '--cta-ledge': '#0f172a' } as React.CSSProperties}
             >
               <Home className="h-5 w-5 text-sky-400" />
-              <span>Về Màn Hình Chính</span>
+              <span>Màn Hình Chính</span>
             </button>
           </div>
         </div>

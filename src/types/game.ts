@@ -26,9 +26,41 @@ export type ShopItemId =
   | 'hint_lens'
   | 'combo_shield'
   | 'double_score'
+  | 'evolution_stone'
   | 'stasis_net';
 
 export type CaptureOrbTier = 'basic' | 'great' | 'master';
+
+export type PartyTurnMode = 'rotate' | 'all_team';
+
+export interface StageProgressRecord {
+  stageKey: string;
+  completed: boolean;
+  bestScore: number;
+  accuracy: number;
+  completedAt: string;
+}
+
+export interface MissedQuestionRecord {
+  question: QuestionItem;
+  monsterId: string;
+}
+
+export type SectionAccuracyMap = Record<string, { correct: number; total: number }>;
+
+export interface BattleStageLaunch {
+  regionId: RegionId | 'all';
+  mode?: 'stage' | 'quick15' | 'full' | 'redemption';
+  stageId: string;
+  stageKey?: string;
+  stageLabel: string;
+  customQuestions?: QuestionItem[];
+  customMonsterIds?: string[];
+  isBossStage?: boolean;
+  isRedemption?: boolean;
+  stageIndex?: number;
+  totalStages?: number;
+}
 
 export interface RegionInfo {
   id: RegionId;
@@ -195,6 +227,7 @@ export interface TeachingSettings {
   ttsAutoRead: boolean; // Tự động đọc câu hỏi khi quái thú xuất hiện
   autoSyncDriveOnStartup: boolean; // Tự động đồng bộ Google Drive mỗi khi mở game (Mặc định: Bật)
   wrongAnswerPenalty: boolean; // Phạt trừ 50 điểm khi trả lời sai (Mặc định: Tắt)
+  largeTvFont?: boolean; // Cỡ chữ lớn ưu tiên cho Tivi / phòng học rộng
 }
 
 export interface Inventory {
@@ -206,6 +239,7 @@ export interface Inventory {
   hint_lens: number;
   combo_shield: number;
   double_score: number;
+  evolution_stone: number;
   stasis_net: number;
 }
 
@@ -218,8 +252,10 @@ export interface SaveData {
   maxHearts: number;
   inventory: Inventory;
   captured: Record<string, CapturedMonsterRecord>;
+  stageProgress: Record<string, StageProgressRecord>;
   audio: AudioSettings;
   teaching: TeachingSettings;
+  partyPrefs?: Partial<PartyConfig>;
   questionBank: QuestionItem[];
   extraClasses: string[]; // Lưu các lớp mới tạo chưa có câu hỏi
   extraTests: Record<string, string[]>; // Lưu các bài kiểm tra mới tạo trong lớp
@@ -261,9 +297,14 @@ export interface PartyMatchState {
   currentRound: number; // 1..totalRounds
   activeTeamIndex: 0 | 1;
   teams: [PartyTeam, PartyTeam];
+  turnMode?: PartyTurnMode;
   suddenDeath?: boolean;
   suddenDeathWinnerId?: 1 | 2;
   tieBreakReason?: string;
+  missedItems?: MissedQuestionRecord[];
+  sectionStats?: SectionAccuracyMap;
+  isRedemption?: boolean;
+  stageLabel?: string;
 }
 
 export type BattlePhase =
@@ -284,6 +325,7 @@ export type BattlePhase =
   | 'ORB_SHATTER'
   | 'MONSTER_ESCAPE'
   | 'EXPLAIN'
+  | 'STAGE_COMPLETE'
   | 'OUT_OF_RESOURCES';
 
 export const ELEMENT_META: Record<

@@ -225,12 +225,16 @@ class SmartQuestionDeck {
     };
   }
 
-  public rollMonster(regionId: RegionId | 'all'): Monster {
+  public rollMonster(regionId: RegionId | 'all', forceBoss = false): Monster {
     this.encounterCount++;
     const pool = regionId === 'all' ? MONSTERS : getMonstersByRegion(regionId);
     const commons = pool.filter((m) => m.rarity === 'common');
     const rares = pool.filter((m) => m.rarity === 'rare');
     const legendaries = pool.filter((m) => m.rarity === 'legendary');
+
+    if (forceBoss && legendaries.length > 0) {
+      return legendaries[Math.floor(Math.random() * legendaries.length)];
+    }
 
     let targetPool: Monster[];
     const roll = Math.random();
@@ -247,6 +251,13 @@ class SmartQuestionDeck {
     }
 
     return targetPool[Math.floor(Math.random() * targetPool.length)];
+  }
+
+  public rollRareOrBossMonster(regionId: RegionId | 'all'): Monster {
+    const pool = regionId === 'all' ? MONSTERS : getMonstersByRegion(regionId);
+    const elite = pool.filter((m) => m.rarity === 'rare' || m.rarity === 'legendary');
+    const target = elite.length > 0 ? elite : pool;
+    return target[Math.floor(Math.random() * target.length)];
   }
 }
 

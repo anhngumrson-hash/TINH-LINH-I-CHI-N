@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Camera,
+  Check,
   CheckCircle2,
   Coins,
+  Crown,
   FileText,
   Flame,
   Heart,
@@ -11,13 +14,16 @@ import {
   Shield,
   Sparkles,
   Star,
+  Swords,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   XCircle,
   Zap,
 } from 'lucide-react';
 import { getTeamMascot } from '../../config/assetsConfig';
+import { MONSTER_MAP } from '../../data/monsters';
 import { getQuestionOptions, getSelectionKey } from '../../data/questions';
 import { REGION_MAP } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
@@ -31,15 +37,18 @@ import { questionDeck } from '../../services/questionDeck';
 import { ttsService } from '../../services/ttsService';
 import {
   BattlePhase,
+  BattleStageLaunch,
   CaptureOrbTier,
   ELEMENT_META,
   ElementType,
+  MissedQuestionRecord,
   Monster,
   PartyMatchState,
   QuestionItem,
   RARITY_META,
   RegionId,
   SaveData,
+  SectionAccuracyMap,
   ShopItemId,
 } from '../../types/game';
 import { CaptureOrbSprite, TrainerAvatarSprite } from '../art/AnimeUiSprites';
@@ -64,6 +73,10 @@ import {
   getSmartFontSizes,
 } from '../battle/FormattedQuestion';
 import {
+  InBattleEvolutionOverlay,
+  MysteryEggOverlay,
+} from '../battle/InBattleEvolutionOverlay';
+import {
   ListeningPlayerBar,
   ListeningTranscriptModal,
 } from '../battle/ListeningPlayerBar';
@@ -80,17 +93,29 @@ import {
   calculateWrongPenalty,
   ScoreBreakdown,
 } from '../../utils/scoringEngine';
+import { exportZaloSummaryPng } from '../../utils/zaloReportCanvas';
 
 interface BattleStageScreenProps {
   mode: 'solo' | 'party';
   regionId: RegionId | 'all';
   save: SaveData;
   activeQuestionPool: QuestionItem[];
+  stageLaunch?: BattleStageLaunch | null;
   partyMatch: PartyMatchState | null;
   onUpdatePartyMatch: (next: PartyMatchState) => void;
   onFinishPartyMatch: (finalMatch: PartyMatchState) => void;
+  onCompleteStage?: (stageKey: string, score: number, accuracy: number) => void;
+  onLaunchNextStage?: () => void;
+  onStartSoloRedemption?: (
+    missed: MissedQuestionRecord[],
+    sectionStats: SectionAccuracyMap,
+    score: number
+  ) => void;
+  onRecordEvolution?: (monster: Monster, bonusScore: number) => void;
+  onExplainOpenChange?: (open: boolean) => void;
   onShowToast?: (type: 'ok' | 'warn', text: string) => void;
   onConsumeOrb: (tier?: CaptureOrbTier) => void;
+  onAutoBuyBasicOrbs: () => { bought: number; totalCost: number; remainingGold: number };
   onConsumeHeart: () => void;
   onConsumeSupportItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => boolean;
   onRecordCapture: (monster: Monster, goldEarned: number, expEarned: number, newCombo: number) => void;
@@ -110,6 +135,7 @@ interface BattleStageScreenProps {
     useItem: (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => void;
     confirmContinue: () => void;
     readQuestion: () => void;
+    toggleExplain: () => void;
     togglePassageZoom: () => void;
     toggleTranscript: () => void;
     teacherAdjustTeamScore: (teamIndex: 0 | 1, delta: number) => void;
@@ -170,11 +196,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   regionId,
   save,
   activeQuestionPool,
+  stageLaunch,
   partyMatch,
   onUpdatePartyMatch,
   onFinishPartyMatch,
+  onCompleteStage,
+  onLaunchNextStage,
+  onStartSoloRedemption,
+  onRecordEvolution,
+  onExplainOpenChange,
   onShowToast,
   onConsumeOrb,
+  onAutoBuyBasicOrbs,
   onConsumeHeart,
   onConsumeSupportItem,
   onRecordCapture,
@@ -192,13 +225,27 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 }) => {
   const configuredLimit = save.teaching.timeLimit; // 15 | 25 | 40 | 0 (unlimited)
   const isUnlimitedTime = configuredLimit === 0;
-  const activeTestKey = getSelectionKey(save.activeSelection);
+  const baseTestKey = getSelectionKey(save.activeSelection);
+  const isRedemption = Boolean(stageLaunch?.isRedemption || partyMatch?.isRedemption);
+  const effectivePool =
+    stageLaunch?.customQuestions && stageLaunch.customQuestions.length > 0
+      ? stageLaunch.customQuestions
+      : activeQuestionPool;
+  const activeTestKey = stageLaunch
+    ? `${baseTestKey}::${stageLaunch.stageId}`
+    : baseTestKey;
+  const isFiniteSoloStage =
+    mode === 'solo' &&
+    Boolean(stageLaunch) &&
+    (stageLaunch?.mode === 'stage' ||
+      stageLaunch?.mode === 'quick15' ||
+      stageLaunch?.mode === 'redemption');
 
   const [monster, setMonster] = useState<Monster>(() => questionDeck.rollMonster(regionId));
-  const [question, setQuestion] = useState<QuestionItem>(() => activeQuestionPool[0]);
+  const [question, setQuestion] = useState<QuestionItem>(() => effectivePool[0] ?? activeQuestionPool[0]);
   const [questionIndexDisplay, setQuestionIndexDisplay] = useState<number>(1);
   const [totalQuestionsInTest, setTotalQuestionsInTest] = useState<number>(
-    Math.max(1, activeQuestionPool.length)
+    Math.max(1, effectivePool.length)
   );
   const [phase, setPhase] = useState<BattlePhase>('ENCOUNTER');
   const [shieldsLeft, setShieldsLeft] = useState<number>(0);
@@ -210,6 +257,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [hintLensActive, setHintLensActive] = useState<boolean>(false);
   const [comboShieldArmed, setComboShieldArmed] = useState<boolean>(false);
   const [doubleScoreArmed, setDoubleScoreArmed] = useState<boolean>(false);
+  const [evolutionStoneArmed, setEvolutionStoneArmed] = useState<boolean>(false);
   const [partyUsedOrbs, setPartyUsedOrbs] = useState<{ great: boolean; master: boolean }>({
     great: false,
     master: false,
@@ -223,6 +271,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     gold: number;
     score: number;
     isNew: boolean;
+    teamSummary?: string;
     breakdown?: ScoreBreakdown | null;
   }>({
     gold: 0,
@@ -236,6 +285,38 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [wasTimeout, setWasTimeout] = useState<boolean>(false);
   const [stasisTriggeredNotice, setStasisTriggeredNotice] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+
+  // v4.0 Classroom Gameplay States: Boss Wager, All-Team Check-In, Evolution, Mystery Egg, Stage Analytics
+  const [bossWagerPending, setBossWagerPending] = useState<boolean>(false);
+  const [soloWager, setSoloWager] = useState<number>(0);
+  const [teamWagers, setTeamWagers] = useState<[number, number]>([0, 0]);
+  const [allTeamCheckin, setAllTeamCheckin] = useState<{
+    selectedTeamIds: Array<1 | 2>;
+    isDoubleScoreActive: boolean;
+  } | null>(null);
+  const [pendingEvolution, setPendingEvolution] = useState<{
+    monster: Monster;
+    triggerLabel: string;
+    teamLabel?: string;
+    bonusPoints: number;
+  } | null>(null);
+  const [pendingMysteryEgg, setPendingMysteryEgg] = useState<{
+    monster: Monster;
+    groupKindLabel: string;
+    teamLabel?: string;
+  } | null>(null);
+  const [missedItems, setMissedItems] = useState<MissedQuestionRecord[]>([]);
+  const [sectionStats, setSectionStats] = useState<SectionAccuracyMap>({});
+  const [stageCapturedCount, setStageCapturedCount] = useState<number>(0);
+  const [stageAnsweredCount, setStageAnsweredCount] = useState<number>(0);
+  const [stageCorrectCount, setStageCorrectCount] = useState<number>(0);
+  const [soloMaxCombo, setSoloMaxCombo] = useState<number>(0);
+
+  const stageEncountersDoneRef = useRef<number>(0);
+  const redemptionCursorRef = useRef<number>(0);
+  const groupMistakesRef = useRef<Map<string, number>>(new Map());
+  const groupHatchedRef = useRef<Set<string>>(new Set());
+  const explainReturnPhaseRef = useRef<BattlePhase>('QUESTION');
 
   // Disney 12 Principles — Game Juice Animation States
   const [encounterAnimKey, setEncounterAnimKey] = useState<number>(1);
@@ -415,6 +496,93 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     [mode, onShowToast, onUpdatePartyMatch]
   );
 
+  const isAllTeamMode = mode === 'party' && partyMatch?.turnMode === 'all_team';
+
+  // Notify App.tsx when Explanation Board opens/closes for Floating Dock button highlight
+  useEffect(() => {
+    onExplainOpenChange?.(phase === 'EXPLAIN');
+  }, [onExplainOpenChange, phase]);
+
+  // Helper: record per-section accuracy locally AND into partyMatch
+  const recordSectionStat = useCallback(
+    (sectionName: string, isCorrect: boolean) => {
+      const key = (sectionName || 'General').trim() || 'General';
+      setSectionStats((prev) => {
+        const cur = prev[key] ?? { correct: 0, total: 0 };
+        return {
+          ...prev,
+          [key]: {
+            correct: cur.correct + (isCorrect ? 1 : 0),
+            total: cur.total + 1,
+          },
+        };
+      });
+      setStageAnsweredCount((c) => c + 1);
+      if (isCorrect) setStageCorrectCount((c) => c + 1);
+
+      if (mode === 'party' && partyMatchRef.current) {
+        const cur = partyMatchRef.current;
+        const prevMap = cur.sectionStats ?? {};
+        const prevEntry = prevMap[key] ?? { correct: 0, total: 0 };
+        const nextMatch: PartyMatchState = {
+          ...cur,
+          sectionStats: {
+            ...prevMap,
+            [key]: {
+              correct: prevEntry.correct + (isCorrect ? 1 : 0),
+              total: prevEntry.total + 1,
+            },
+          },
+        };
+        partyMatchRef.current = nextMatch;
+        onUpdatePartyMatch(nextMatch);
+      }
+    },
+    [mode, onUpdatePartyMatch]
+  );
+
+  // Helper: record missed question + escaped monster for Redemption Round
+  const recordMissedQuestion = useCallback(
+    (q: QuestionItem, m: Monster) => {
+      if (isRedemption) return;
+      const entry: MissedQuestionRecord = { question: q, monsterId: m.id };
+      setMissedItems((prev) => {
+        if (prev.some((p) => p.question.id === q.id)) return prev;
+        return [...prev, entry];
+      });
+      if (mode === 'party' && partyMatchRef.current) {
+        const cur = partyMatchRef.current;
+        const existing = cur.missedItems ?? [];
+        if (!existing.some((p) => p.question.id === q.id)) {
+          const nextMatch: PartyMatchState = {
+            ...cur,
+            missedItems: [...existing, entry],
+          };
+          partyMatchRef.current = nextMatch;
+          onUpdatePartyMatch(nextMatch);
+        }
+      }
+    },
+    [isRedemption, mode, onUpdatePartyMatch]
+  );
+
+  // Toggle Party Turn Mode: Xoay Vòng Từng Đội <-> Đồng Loạt Cả Lớp
+  const handleTogglePartyTurnMode = useCallback(() => {
+    if (mode !== 'party' || !partyMatchRef.current) return;
+    audioEngine.playSfx('click');
+    const cur = partyMatchRef.current;
+    const nextMode = cur.turnMode === 'all_team' ? 'rotate' : 'all_team';
+    const nextMatch: PartyMatchState = { ...cur, turnMode: nextMode };
+    partyMatchRef.current = nextMatch;
+    onUpdatePartyMatch(nextMatch);
+    onShowToast?.(
+      'ok',
+      nextMode === 'all_team'
+        ? '👥 Chế độ ĐỒNG LOẠT CẢ LỚP: Cả lớp giơ bảng A/B/C/D, tích chọn các đội đúng cùng lúc!'
+        : '🔄 Chế độ XOAY VÒNG TỪNG ĐỘI: Các đội lần lượt thi đấu theo từng lượt.'
+    );
+  }, [mode, onShowToast, onUpdatePartyMatch]);
+
   const activeRegionInfo = REGION_MAP[monster.regionId] ?? REGION_MAP.forest;
   const elMeta = ELEMENT_META[monster.element];
   const rarityMeta = RARITY_META[monster.rarity];
@@ -430,14 +598,23 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const isTtsReadingQuestion = phase === 'QUESTION' && isSpeaking;
 
   const isTimerFrozen =
-    Date.now() < frozenUntil || isListeningBusy || isTtsReadingQuestion || readingPrepPaused;
-  const timerFreezeLabel = isListeningBusy
-    ? 'ĐANG NGHE'
-    : isTtsReadingQuestion
-      ? 'ĐANG ĐỌC'
-      : readingPrepPaused
-        ? 'ĐỌC BÀI'
-        : 'ĐÓNG BĂNG';
+    Date.now() < frozenUntil ||
+    isListeningBusy ||
+    isTtsReadingQuestion ||
+    readingPrepPaused ||
+    bossWagerPending ||
+    Boolean(allTeamCheckin);
+  const timerFreezeLabel = bossWagerPending
+    ? 'ĐẶT CƯỢC'
+    : allTeamCheckin
+      ? 'CHỐT ĐỘI'
+      : isListeningBusy
+        ? 'ĐANG NGHE'
+        : isTtsReadingQuestion
+          ? 'ĐANG ĐỌC'
+          : readingPrepPaused
+            ? 'ĐỌC BÀI'
+            : 'ĐÓNG BĂNG';
   const isUrgent =
     !isUnlimitedTime &&
     !isTimerFrozen &&
@@ -471,8 +648,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ttsService.speak(fullSentence, save.teaching, save.audio.muted, setIsSpeaking);
   }, [options, question.correctIndex, question.question, save.audio.muted, save.teaching]);
 
-  // Pronounce current English question via Web Speech API OR toggle Listening player (or read full correct sentence in EXPLAIN)
+  // Hotkey [R]: Restart Listening audio from 0:00 if Listening question, else read English question via TTS (or full sentence in EXPLAIN)
   const handleReadQuestion = useCallback(() => {
+    if (bossWagerPending) return;
     if (phase === 'EXPLAIN') {
       handleReadCorrectSentence();
       return;
@@ -480,12 +658,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     if (hasListening) {
       ttsService.stop();
       setIsReadingPassageAloud(false);
-      listeningAudioService.togglePlay();
+      listeningAudioService.restart();
       return;
     }
     setIsReadingPassageAloud(false);
     ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
-  }, [handleReadCorrectSentence, hasListening, phase, question.question, save.audio.muted, save.teaching]);
+  }, [bossWagerPending, handleReadCorrectSentence, hasListening, phase, question.question, save.audio.muted, save.teaching]);
 
   // Read aloud full Reading passage via TTS
   const handleToggleReadPassage = useCallback(() => {
@@ -511,9 +689,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     }
   }, [save.audio.muted]);
 
-  // Auto-read question (TTS) or auto-play new Listening track when entering QUESTION phase
+  // Auto-read question (TTS) or auto-play new Listening track ONLY when entering QUESTION phase and Boss Wager is confirmed
   useEffect(() => {
-    if (phase !== 'QUESTION') {
+    if (phase !== 'QUESTION' || bossWagerPending) {
       ttsService.stop();
       setIsReadingPassageAloud(false);
       return;
@@ -548,6 +726,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       }
     }
   }, [
+    bossWagerPending,
     hasListening,
     phase,
     question.audioUrl,
@@ -578,7 +757,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       return;
     }
 
-    if (phase === 'QUESTION' && !save.audio.muted) {
+    if (phase === 'QUESTION' && !bossWagerPending && !save.audio.muted) {
       lastAutoReadKeyRef.current = `${questionAnimKey}::${question.id}`;
       if (hasListening) {
         const trackKey = `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
@@ -596,6 +775,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       }
     }
   }, [
+    bossWagerPending,
     hasListening,
     listeningState.status,
     onToggleAutoRead,
@@ -618,116 +798,187 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     };
   }, []);
 
+  const triggerAutoBuyBasicOrbsIfEmpty = useCallback(
+    (resetTierNow = true): boolean => {
+      if (mode !== 'solo') return false;
+      const result = onAutoBuyBasicOrbs();
+      if (result.bought > 0) {
+        if (resetTierNow) {
+          setActiveOrbTier('basic');
+        }
+        audioEngine.playSfx('buy');
+        onShowToast?.(
+          'ok',
+          `🪙 Tự động mua +${result.bought} Cầu Thường (-${result.totalCost} Vàng)`
+        );
+        return true;
+      }
+      return false;
+    },
+    [mode, onAutoBuyBasicOrbs, onShowToast]
+  );
+
   // Start a brand-new Monster Encounter
-  const startEncounter = useCallback((forceRestart = false) => {
-    clearScheduledTimers();
-    ttsService.stop();
-    setIsReadingPassageAloud(false);
-    setPassageZoomOpen(false);
-    setTranscriptOpen(false);
+  const startEncounter = useCallback(
+    (forceRestart = false) => {
+      clearScheduledTimers();
+      ttsService.stop();
+      setIsReadingPassageAloud(false);
+      setPassageZoomOpen(false);
+      setTranscriptOpen(false);
+      setAllTeamCheckin(null);
+      setBossWagerPending(false);
+      setSoloWager(0);
+      setTeamWagers([0, 0]);
 
-    const totalOrbsLeft =
-      save.inventory.orbs + save.inventory.great_orb + save.inventory.master_orb;
-    if (!forceRestart && mode === 'solo' && (totalOrbsLeft <= 0 || save.hearts <= 0)) {
-      listeningAudioService.stop();
-      setPhase('OUT_OF_RESOURCES');
-      return;
-    }
+      const totalOrbsLeft =
+        save.inventory.orbs + save.inventory.great_orb + save.inventory.master_orb;
+      let autoReplenishedBasicOrbs = false;
+      if (!forceRestart && mode === 'solo') {
+        if (save.hearts <= 0) {
+          listeningAudioService.stop();
+          setPhase('OUT_OF_RESOURCES');
+          return;
+        }
+        if (totalOrbsLeft <= 0) {
+          autoReplenishedBasicOrbs = triggerAutoBuyBasicOrbsIfEmpty();
+          if (!autoReplenishedBasicOrbs) {
+            listeningAudioService.stop();
+            setPhase('OUT_OF_RESOURCES');
+            return;
+          }
+        }
+      }
 
-    const rolled = questionDeck.rollMonster(regionId);
-    const drawn = questionDeck.drawQuestion(
+      const isFinalBossQuestion =
+        Boolean(stageLaunch?.isBossStage) &&
+        !isRedemption &&
+        stageEncountersDoneRef.current >= Math.max(0, effectivePool.length - 1);
+
+      let rolled: Monster;
+      let drawn: ReturnType<typeof questionDeck.drawQuestion>;
+
+      if (isRedemption) {
+        const idx = Math.min(redemptionCursorRef.current, Math.max(0, effectivePool.length - 1));
+        const q = effectivePool[idx] ?? activeQuestionPool[0];
+        const escapedMonsterId = stageLaunch?.customMonsterIds?.[idx];
+        rolled =
+          (escapedMonsterId && MONSTER_MAP[escapedMonsterId]) ||
+          questionDeck.rollMonster(regionId);
+        drawn = {
+          question: q,
+          displayIndex: idx + 1,
+          totalInTest: effectivePool.length,
+          completedCount: idx,
+        };
+      } else {
+        rolled = questionDeck.rollMonster(regionId, isFinalBossQuestion);
+        drawn = questionDeck.drawQuestion(
+          effectivePool,
+          rolled.rarity,
+          save.teaching.questionOrder,
+          activeTestKey
+        );
+      }
+
+      const limit = configuredLimit > 0 ? configuredLimit : 25;
+      const nextHasPassage = Boolean(drawn.question.passage?.trim());
+      const shouldPauseForReading =
+        nextHasPassage &&
+        configuredLimit > 0 &&
+        (!drawn.groupPosition || drawn.groupPosition === 1);
+
+      setMonster(rolled);
+      setQuestion(drawn.question);
+      setQuestionIndexDisplay(drawn.displayIndex);
+      setTotalQuestionsInTest(drawn.totalInTest);
+      setGroupMeta({
+        position: drawn.groupPosition,
+        total: drawn.groupTotal,
+        kind: drawn.groupKind,
+      });
+      setReadingPrepPaused(shouldPauseForReading);
+      setEncounterAnimKey((k) => k + 1);
+      setQuestionAnimKey((k) => k + 1);
+      setHoveredOptionIdx(null);
+      setFloatingRewards([]);
+      setBossLandingThud(false);
+      setHintLensActive(false);
+      setExplainOpenedFromCapture(false);
+
+      const defaultTier: CaptureOrbTier =
+        mode === 'solo' && !autoReplenishedBasicOrbs && save.inventory.orbs <= 0
+          ? save.inventory.great_orb > 0
+            ? 'great'
+            : save.inventory.master_orb > 0
+              ? 'master'
+              : 'basic'
+          : 'basic';
+      setActiveOrbTier(defaultTier);
+      onQuestionDrawn();
+
+      const isSuddenDeath = mode === 'party' && Boolean(partyMatchRef.current?.suddenDeath);
+      // Redemption & Sudden Death are always decisive 1-hit captures!
+      setShieldsLeft(isSuddenDeath || isRedemption ? 0 : rolled.shieldLayers);
+      setTimeLeft(limit);
+      setMaxTime(limit);
+      setFrozenUntil(0);
+      setStasisActive(false);
+      setEliminatedIndices([]);
+      setSelectedIndex(null);
+      setWasTimeout(false);
+      setStasisTriggeredNotice(false);
+      setPhase('ENCOUNTER');
+
+      // Immediately conceal Question & Answers when facing a Legendary Boss so students must confirm wager first!
+      const shouldPromptWager =
+        rolled.rarity === 'legendary' && !isRedemption && !isSuddenDeath;
+      setBossWagerPending(shouldPromptWager);
+
+      audioEngine.playBgm(REGION_MAP[rolled.regionId].bgmTrack);
+      audioEngine.playSfx('encounter');
+
+      if (rolled.rarity === 'legendary') {
+        schedule(() => {
+          setBossLandingThud(true);
+        }, 280);
+        schedule(() => {
+          setBossLandingThud(false);
+        }, 680);
+        schedule(() => {
+          setPhase('BOSS_CUTIN');
+          audioEngine.playSfx('boss_cutin');
+        }, 680);
+        schedule(() => {
+          setPhase('QUESTION');
+        }, 1920);
+      } else {
+        schedule(() => {
+          setPhase('QUESTION');
+        }, 800);
+      }
+    },
+    [
       activeQuestionPool,
-      rolled.rarity,
+      activeTestKey,
+      clearScheduledTimers,
+      configuredLimit,
+      effectivePool,
+      isRedemption,
+      mode,
+      onQuestionDrawn,
+      regionId,
+      save.hearts,
+      save.inventory.great_orb,
+      save.inventory.master_orb,
+      save.inventory.orbs,
       save.teaching.questionOrder,
-      activeTestKey
-    );
-    const limit = configuredLimit > 0 ? configuredLimit : 25;
-
-    const nextHasPassage = Boolean(drawn.question.passage?.trim());
-    const shouldPauseForReading =
-      nextHasPassage &&
-      configuredLimit > 0 &&
-      (!drawn.groupPosition || drawn.groupPosition === 1);
-
-    setMonster(rolled);
-    setQuestion(drawn.question);
-    setQuestionIndexDisplay(drawn.displayIndex);
-    setTotalQuestionsInTest(drawn.totalInTest);
-    setGroupMeta({
-      position: drawn.groupPosition,
-      total: drawn.groupTotal,
-      kind: drawn.groupKind,
-    });
-    setReadingPrepPaused(shouldPauseForReading);
-    setEncounterAnimKey((k) => k + 1);
-    setQuestionAnimKey((k) => k + 1);
-    setHoveredOptionIdx(null);
-    setFloatingRewards([]);
-    setBossLandingThud(false);
-    setHintLensActive(false);
-    setExplainOpenedFromCapture(false);
-    // Reset Pokeball tier cleanly to basic (or first available orb in solo mode)
-    const defaultTier: CaptureOrbTier =
-      mode === 'solo' && save.inventory.orbs <= 0
-        ? save.inventory.great_orb > 0
-          ? 'great'
-          : save.inventory.master_orb > 0
-            ? 'master'
-            : 'basic'
-        : 'basic';
-    setActiveOrbTier(defaultTier);
-    onQuestionDrawn();
-    // In Sudden Death mode, every encounter is a decisive 1-hit capture!
-    const isSuddenDeath = mode === 'party' && Boolean(partyMatchRef.current?.suddenDeath);
-    setShieldsLeft(isSuddenDeath ? 0 : rolled.shieldLayers);
-    setTimeLeft(limit);
-    setMaxTime(limit);
-    setFrozenUntil(0);
-    setStasisActive(false);
-    setEliminatedIndices([]);
-    setSelectedIndex(null);
-    setWasTimeout(false);
-    setStasisTriggeredNotice(false);
-    setPhase('ENCOUNTER');
-
-    audioEngine.playBgm(REGION_MAP[rolled.regionId].bgmTrack);
-    audioEngine.playSfx('encounter');
-
-    if (rolled.rarity === 'legendary') {
-      // Heavy Boss landing camera thud synced with bossDropIn impact frame
-      schedule(() => {
-        setBossLandingThud(true);
-      }, 280);
-      schedule(() => {
-        setBossLandingThud(false);
-      }, 680);
-      schedule(() => {
-        setPhase('BOSS_CUTIN');
-        audioEngine.playSfx('boss_cutin');
-      }, 680);
-      schedule(() => {
-        setPhase('QUESTION');
-      }, 1920);
-    } else {
-      schedule(() => {
-        setPhase('QUESTION');
-      }, 800);
-    }
-  }, [
-    activeQuestionPool,
-    activeTestKey,
-    clearScheduledTimers,
-    configuredLimit,
-    mode,
-    onQuestionDrawn,
-    regionId,
-    save.hearts,
-    save.inventory.great_orb,
-    save.inventory.master_orb,
-    save.inventory.orbs,
-    save.teaching.questionOrder,
-    schedule,
-  ]);
+      schedule,
+      stageLaunch?.customMonsterIds,
+      stageLaunch?.isBossStage,
+      triggerAutoBuyBasicOrbsIfEmpty,
+    ]
+  );
 
   // Trigger initial encounter & immediately warm all sprites/cut-in for this battle region
   useEffect(() => {
@@ -744,6 +995,16 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     autoPlayedTrackKeyRef.current = '';
     lastAutoReadKeyRef.current = '';
     questionDeck.resetHistory(activeTestKey);
+    stageEncountersDoneRef.current = 0;
+    redemptionCursorRef.current = 0;
+    groupMistakesRef.current.clear();
+    groupHatchedRef.current.clear();
+    setMissedItems([]);
+    setSectionStats({});
+    setStageCapturedCount(0);
+    setStageAnsweredCount(0);
+    setStageCorrectCount(0);
+    setSoloMaxCombo(0);
     onRestartTestFromStart();
     setSoloCombo(0);
     setSoloScore(0);
@@ -758,9 +1019,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setIsReadingPassageAloud(false);
       setPassageZoomOpen(false);
       setTranscriptOpen(false);
+      setAllTeamCheckin(null);
 
       const drawn = questionDeck.drawQuestion(
-        activeQuestionPool,
+        effectivePool,
         monster.rarity,
         save.teaching.questionOrder,
         activeTestKey
@@ -785,6 +1047,25 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setHoveredOptionIdx(null);
       setHintLensActive(false);
       setExplainOpenedFromCapture(false);
+      if (mode === 'solo') {
+        const currentTierCount =
+          activeOrbTier === 'master'
+            ? save.inventory.master_orb
+            : activeOrbTier === 'great'
+              ? save.inventory.great_orb
+              : save.inventory.orbs;
+        if (currentTierCount <= 0) {
+          const fallbackTier: CaptureOrbTier =
+            save.inventory.orbs > 0
+              ? 'basic'
+              : save.inventory.great_orb > 0
+                ? 'great'
+                : save.inventory.master_orb > 0
+                  ? 'master'
+                  : 'basic';
+          setActiveOrbTier(fallbackTier);
+        }
+      }
       onQuestionDrawn();
       setTimeLeft(limit);
       setMaxTime(limit);
@@ -797,34 +1078,50 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setPhase('QUESTION');
     },
     [
-      activeQuestionPool,
+      activeOrbTier,
       activeTestKey,
       configuredLimit,
+      effectivePool,
+      mode,
       monster.rarity,
       onQuestionDrawn,
+      save.inventory.great_orb,
+      save.inventory.master_orb,
+      save.inventory.orbs,
       save.teaching.questionOrder,
     ]
   );
 
-  // Advance Party Turn or Next Solo Encounter
+  // Advance Party Turn or Next Solo Encounter (or Finish Finite Stage / Redemption!)
   const advanceAfterEncounter = useCallback(() => {
     clearScheduledTimers();
     ttsService.stop();
+
     if (mode === 'party' && partyMatchRef.current) {
       const current = partyMatchRef.current;
-      // Sudden Death Victory immediately ends match!
       if (current.suddenDeath && current.suddenDeathWinnerId) {
         onFinishPartyMatch(current);
         return;
       }
-      if (!current.suddenDeath && current.currentRound >= current.config.totalRounds) {
+      if (isRedemption) {
+        redemptionCursorRef.current += 1;
+        if (redemptionCursorRef.current >= effectivePool.length) {
+          onFinishPartyMatch({ ...current, isRedemption: false });
+          return;
+        }
+      } else if (!current.suddenDeath && current.currentRound >= current.config.totalRounds) {
         onFinishPartyMatch(current);
         return;
       }
       const nextMatch: PartyMatchState = {
         ...current,
         currentRound: current.suddenDeath ? current.currentRound : current.currentRound + 1,
-        activeTeamIndex: current.activeTeamIndex === 0 ? 1 : 0,
+        activeTeamIndex:
+          current.turnMode === 'all_team'
+            ? current.activeTeamIndex
+            : current.activeTeamIndex === 0
+              ? 1
+              : 0,
       };
       partyMatchRef.current = nextMatch;
       onUpdatePartyMatch(nextMatch);
@@ -837,13 +1134,45 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       return;
     }
 
+    // Track Solo finite stage / redemption completion
+    stageEncountersDoneRef.current += 1;
+    if (isRedemption) {
+      redemptionCursorRef.current += 1;
+      if (redemptionCursorRef.current >= effectivePool.length) {
+        listeningAudioService.stop();
+        audioEngine.playSfx('capture_success');
+        setPhase('STAGE_COMPLETE');
+        return;
+      }
+    } else if (isFiniteSoloStage && stageEncountersDoneRef.current >= effectivePool.length) {
+      listeningAudioService.stop();
+      audioEngine.playSfx('capture_success');
+      const acc =
+        stageAnsweredCount > 0
+          ? Math.round((stageCorrectCount / stageAnsweredCount) * 100)
+          : 100;
+      if (stageLaunch?.stageKey) {
+        onCompleteStage?.(stageLaunch.stageKey, soloScore, acc);
+      }
+      setPhase('STAGE_COMPLETE');
+      return;
+    }
+
     startEncounter();
   }, [
     clearScheduledTimers,
+    effectivePool.length,
+    isFiniteSoloStage,
+    isRedemption,
     loadNextQuestionForSameMonster,
     mode,
+    onCompleteStage,
     onFinishPartyMatch,
     onUpdatePartyMatch,
+    soloScore,
+    stageAnsweredCount,
+    stageCorrectCount,
+    stageLaunch?.stageKey,
     stasisTriggeredNotice,
     startEncounter,
   ]);
@@ -857,9 +1186,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setIsReadingPassageAloud(false);
       setPassageZoomOpen(false);
       setReadingPrepPaused(false);
+      setAllTeamCheckin(null);
+      setBossWagerPending(false);
       setWasTimeout(timedOut);
       setPhase('ANSWER_WRONG');
       audioEngine.playSfx('fail');
+
+      // Record analytics & missed question for Redemption Round + Mystery Egg group tracking
+      recordSectionStat(question.section, false);
+      recordMissedQuestion(question, monster);
+      const gid = question.groupId?.trim();
+      if (gid) {
+        groupMistakesRef.current.set(gid, (groupMistakesRef.current.get(gid) ?? 0) + 1);
+      }
 
       const penaltyBreakdown = calculateWrongPenalty(save.teaching.wrongAnswerPenalty);
       const penaltyAmount = penaltyBreakdown ? Math.abs(penaltyBreakdown.totalPoints) : 0;
@@ -873,11 +1212,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         if (!protectedCombo) {
           setSoloCombo(0);
         }
-        if (penaltyAmount > 0) {
-          setSoloScore((prev) => Math.max(0, prev - penaltyAmount));
+        const wagerLoss = soloWager;
+        if (wagerLoss > 0) {
+          setSoloWager(0);
+          onShowToast?.('warn', `💥 Thua cược Boss! Trừ -${wagerLoss} điểm cược.`);
+        }
+        const totalDeduct = penaltyAmount + wagerLoss;
+        if (totalDeduct > 0) {
+          setSoloScore((prev) => Math.max(0, prev - totalDeduct));
         }
         onConsumeOrb(activeOrbTier);
         onConsumeHeart();
+        triggerAutoBuyBasicOrbsIfEmpty(false);
         onRecordAnswerStat(false, protectedCombo ? soloCombo : 0);
       } else if (partyMatchRef.current) {
         const cur = partyMatchRef.current;
@@ -885,14 +1231,39 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           { ...cur.teams[0] },
           { ...cur.teams[1] },
         ];
-        const activeTeam = teams[cur.activeTeamIndex];
-        if (!protectedCombo) {
-          activeTeam.combo = 0;
-          activeTeam.streak = 0;
-        }
-        activeTeam.totalTurns = (activeTeam.totalTurns ?? 0) + 1;
-        if (penaltyAmount > 0) {
-          activeTeam.score = Math.max(0, activeTeam.score - penaltyAmount);
+        if (cur.turnMode === 'all_team') {
+          teams.forEach((tm, i) => {
+            if (!protectedCombo) {
+              tm.combo = 0;
+              tm.streak = 0;
+            }
+            tm.totalTurns = (tm.totalTurns ?? 0) + 1;
+            const wagerLoss = teamWagers[i as 0 | 1] ?? 0;
+            tm.score = Math.max(0, tm.score - penaltyAmount - wagerLoss);
+          });
+          if (teamWagers[0] > 0 || teamWagers[1] > 0) {
+            onShowToast?.('warn', '💥 Thua cược Boss! Đã trừ điểm cược của các đội.');
+          }
+          setTeamWagers([0, 0]);
+        } else {
+          const activeTeam = teams[cur.activeTeamIndex];
+          const wagerLoss = teamWagers[cur.activeTeamIndex] ?? 0;
+          if (wagerLoss > 0) {
+            setTeamWagers([0, 0]);
+            onShowToast?.(
+              'warn',
+              `💥 ${activeTeam.name} thua cược Boss (-${wagerLoss} điểm)!`
+            );
+          }
+          if (!protectedCombo) {
+            activeTeam.combo = 0;
+            activeTeam.streak = 0;
+          }
+          activeTeam.totalTurns = (activeTeam.totalTurns ?? 0) + 1;
+          const totalDeduct = penaltyAmount + wagerLoss;
+          if (totalDeduct > 0) {
+            activeTeam.score = Math.max(0, activeTeam.score - totalDeduct);
+          }
         }
         const nextMatch: PartyMatchState = { ...cur, teams };
         partyMatchRef.current = nextMatch;
@@ -935,20 +1306,27 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       clearScheduledTimers,
       comboShieldArmed,
       mode,
+      monster,
       onConsumeHeart,
       onConsumeOrb,
       onRecordAnswerStat,
       onShowToast,
       onUpdatePartyMatch,
+      question,
+      recordMissedQuestion,
+      recordSectionStat,
       save.teaching.wrongAnswerPenalty,
       schedule,
       showScoreBreakdown,
       soloCombo,
+      soloWager,
       stasisActive,
+      teamWagers,
+      triggerAutoBuyBasicOrbsIfEmpty,
     ]
   );
 
-  // Countdown Timer Loop during QUESTION phase (pauses during TTS question reading, Listening playback/loading, Reading prep pause, or Time Crystal)
+  // Countdown Timer Loop during QUESTION phase (pauses during Boss Wager, All-Team Check-In, TTS, Listening, Reading prep, or Time Crystal)
   useEffect(() => {
     if (phase !== 'QUESTION' || isUnlimitedTime) return;
     lastUrgentSecRef.current = -1;
@@ -958,7 +1336,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         Date.now() < frozenUntil ||
         isListeningBusy ||
         isTtsReadingQuestion ||
-        readingPrepPaused
+        readingPrepPaused ||
+        bossWagerPending ||
+        Boolean(allTeamCheckin)
       ) {
         return;
       }
@@ -967,6 +1347,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
     return () => window.clearInterval(interval);
   }, [
+    allTeamCheckin,
+    bossWagerPending,
     frozenUntil,
     isListeningBusy,
     isTtsReadingQuestion,
@@ -978,6 +1360,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   // Urgent tick SFX & Timeout side-effect handled cleanly outside setState updater
   useEffect(() => {
     if (phase !== 'QUESTION' || isUnlimitedTime) return;
+    if (bossWagerPending || allTeamCheckin) return;
     if (timeLeft <= 0) {
       triggerFailSequence(true);
       return;
@@ -987,12 +1370,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       lastUrgentSecRef.current = sec;
       audioEngine.playSfx('tick');
     }
-  }, [isUnlimitedTime, phase, timeLeft, triggerFailSequence]);
+  }, [allTeamCheckin, bossWagerPending, isUnlimitedTime, phase, timeLeft, triggerFailSequence]);
 
-  // Explanation Card Auto-Advance ONLY when Teacher Pause Mode is OFF and not opened manually from Capture Success
+  // Explanation Card Auto-Advance ONLY when Teacher Pause Mode is OFF and not opened manually
   useEffect(() => {
     if (phase !== 'EXPLAIN') return;
-    if (save.teaching.teacherPauseMode || explainOpenedFromCapture) return; // Giáo viên bấm Space/Enter thủ công
+    if (save.teaching.teacherPauseMode || explainOpenedFromCapture) return;
 
     const id = window.setInterval(() => {
       setExplainCountdown((c) => Math.max(0, c - 1));
@@ -1000,7 +1383,6 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     return () => window.clearInterval(id);
   }, [explainOpenedFromCapture, phase, save.teaching.teacherPauseMode]);
 
-  // Advance after EXPLAIN countdown hits 0 cleanly outside setState updater
   useEffect(() => {
     if (phase !== 'EXPLAIN' || save.teaching.teacherPauseMode || explainOpenedFromCapture) return;
     if (explainCountdown <= 0) {
@@ -1014,10 +1396,495 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     save.teaching.teacherPauseMode,
   ]);
 
+  // Shared 6-Beat Capture Sequence Executor (supports Solo, Party Alternating, AND Party All-Team Simultaneous Capture!)
+  const executeCaptureSequence = useCallback(
+    (selectedTeamIdsForAllTeam: Array<1 | 2> | null, isDoubleScoreActive: boolean) => {
+      const applyScoreModifiers = (
+        baseBreakdown: ScoreBreakdown,
+        orbBonus: number,
+        orbBonusLabel: string | null,
+        doubled: boolean,
+        wagerWinBonus: number,
+        redemptionBonus: number
+      ): ScoreBreakdown => {
+        const chips = [...baseBreakdown.chips];
+        let total = baseBreakdown.totalPoints;
+        if (orbBonus > 0 && orbBonusLabel) {
+          total += orbBonus;
+          chips.push({ label: orbBonusLabel, points: orbBonus, tone: 'combo' });
+        }
+        if (redemptionBonus > 0) {
+          total += redemptionBonus;
+          chips.push({ label: '+100 Giải Cứu', points: redemptionBonus, tone: 'combo' });
+        }
+        if (wagerWinBonus > 0) {
+          total += wagerWinBonus;
+          chips.push({ label: `+${wagerWinBonus} Cược Boss ×2`, points: wagerWinBonus, tone: 'combo' });
+        }
+        if (doubled) {
+          chips.push({ label: '×2 Bùa Nhân Đôi', points: total, tone: 'combo' });
+          total *= 2;
+        }
+        return { ...baseBreakdown, totalPoints: total, chips };
+      };
+
+      const isNewCatch = !save.captured[monster.id];
+      let earnedGold = 0;
+      let nextComboValue = 1;
+      let activeAccent = '#fde047';
+      let captureBreakdown: ScoreBreakdown;
+      let teamSummaryText: string | undefined;
+      let evolutionTeamLabel: string | undefined;
+
+      const orbCaptureBonus =
+        activeOrbTier === 'master' ? 100 : activeOrbTier === 'great' ? 50 : 0;
+      const orbCaptureLabel =
+        activeOrbTier === 'master'
+          ? '+100 Cầu Huyền Thoại'
+          : activeOrbTier === 'great'
+            ? '+50 Cầu Siêu Cấp'
+            : null;
+      const redemptionBonus = isRedemption ? 100 : 0;
+
+      // Capture Evolution trigger info before clearing armed stone
+      const usedEvoStone = evolutionStoneArmed;
+      if (usedEvoStone) {
+        setEvolutionStoneArmed(false);
+      }
+
+      if (mode === 'solo') {
+        const nextCombo = soloCombo + 1;
+        nextComboValue = nextCombo;
+        const wagerWinBonus = soloWager > 0 ? soloWager * 2 : 0;
+        if (soloWager > 0) setSoloWager(0);
+
+        const raw = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: false,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: nextCombo,
+        });
+        captureBreakdown = applyScoreModifiers(
+          raw,
+          orbCaptureBonus,
+          orbCaptureLabel,
+          isDoubleScoreActive,
+          wagerWinBonus,
+          redemptionBonus
+        );
+        setSoloCombo(nextCombo);
+        setSoloMaxCombo((m) => Math.max(m, nextCombo));
+        setSoloScore((prev) => prev + captureBreakdown.totalPoints);
+        setStageCapturedCount((c) => c + 1);
+        const comboMult = 1 + Math.min(1.5, (nextCombo - 1) * 0.2);
+        const rarityMult = monster.rarity === 'rare' ? 2 : 1;
+        earnedGold = Math.round(monster.goldReward * rarityMult * comboMult);
+        onConsumeOrb(activeOrbTier);
+        onRecordCapture(monster, earnedGold, captureBreakdown.totalPoints, nextCombo);
+        triggerAutoBuyBasicOrbsIfEmpty(false);
+        onRecordAnswerStat(true, nextCombo);
+      } else if (partyMatchRef.current) {
+        if (activeOrbTier === 'great' || activeOrbTier === 'master') {
+          setPartyUsedOrbs((prev) => ({
+            ...prev,
+            [activeOrbTier]: true,
+          }));
+        }
+        const cur = partyMatchRef.current;
+        const teams: PartyMatchState['teams'] = [
+          { ...cur.teams[0] },
+          { ...cur.teams[1] },
+        ];
+
+        if (selectedTeamIdsForAllTeam !== null) {
+          // ALL-TEAM SIMULTANEOUS RESOLUTION
+          const winners: string[] = [];
+          let repBreakdown: ScoreBreakdown | null = null;
+          let maxComboTriggered = 0;
+
+          teams.forEach((tm, idx) => {
+            const teamId = tm.id;
+            const wager = teamWagers[idx as 0 | 1] ?? 0;
+            tm.totalTurns = (tm.totalTurns ?? 0) + 1;
+
+            if (selectedTeamIdsForAllTeam.includes(teamId)) {
+              const nextStreak = (tm.streak ?? tm.combo ?? 0) + 1;
+              maxComboTriggered = Math.max(maxComboTriggered, nextStreak);
+              const raw = calculateCorrectScore({
+                rarity: monster.rarity,
+                isShieldBreak: false,
+                timeLeft,
+                maxTime,
+                isUnlimitedTime,
+                nextStreak,
+              });
+              const teamBd = applyScoreModifiers(
+                raw,
+                orbCaptureBonus,
+                orbCaptureLabel,
+                isDoubleScoreActive,
+                wager > 0 ? wager * 2 : 0,
+                redemptionBonus
+              );
+              if (!repBreakdown) {
+                repBreakdown = teamBd;
+                activeAccent = getTeamMascot(tm.mascotId).primaryColor;
+              }
+              tm.combo = nextStreak;
+              tm.streak = nextStreak;
+              tm.maxStreak = Math.max(tm.maxStreak ?? 0, nextStreak);
+              tm.correctCount += 1;
+              tm.capturedCount += 1;
+              tm.capturedMonsters = [...(tm.capturedMonsters ?? []), monster.id];
+              tm.score += teamBd.totalPoints;
+              winners.push(tm.name);
+            } else {
+              tm.combo = 0;
+              tm.streak = 0;
+              if (wager > 0) {
+                tm.score = Math.max(0, tm.score - wager);
+              }
+            }
+          });
+
+          setTeamWagers([0, 0]);
+          nextComboValue = Math.max(1, maxComboTriggered);
+          teamSummaryText = winners.join(' & ');
+          evolutionTeamLabel = teamSummaryText;
+          captureBreakdown =
+            repBreakdown ??
+            calculateCorrectScore({
+              rarity: monster.rarity,
+              isShieldBreak: false,
+              timeLeft,
+              maxTime,
+              isUnlimitedTime,
+              nextStreak: 1,
+            });
+
+          const nextMatch: PartyMatchState = {
+            ...cur,
+            teams,
+          };
+          partyMatchRef.current = nextMatch;
+          onUpdatePartyMatch(nextMatch);
+        } else {
+          // STANDARD ALTERNATING TEAM RESOLUTION
+          const t = teams[cur.activeTeamIndex];
+          const wager = teamWagers[cur.activeTeamIndex] ?? 0;
+          if (wager > 0) setTeamWagers([0, 0]);
+
+          const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
+          nextComboValue = nextStreak;
+          const raw = calculateCorrectScore({
+            rarity: monster.rarity,
+            isShieldBreak: false,
+            timeLeft,
+            maxTime,
+            isUnlimitedTime,
+            nextStreak,
+          });
+          captureBreakdown = applyScoreModifiers(
+            raw,
+            orbCaptureBonus,
+            orbCaptureLabel,
+            isDoubleScoreActive,
+            wager > 0 ? wager * 2 : 0,
+            redemptionBonus
+          );
+          t.combo = nextStreak;
+          t.streak = nextStreak;
+          t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
+          t.correctCount += 1;
+          t.totalTurns = (t.totalTurns ?? 0) + 1;
+          t.capturedCount += 1;
+          t.capturedMonsters = [...(t.capturedMonsters ?? []), monster.id];
+          t.score += captureBreakdown.totalPoints;
+          activeAccent = getTeamMascot(t.mascotId).primaryColor;
+          teamSummaryText = t.name;
+          evolutionTeamLabel = t.name;
+
+          const nextMatch: PartyMatchState = {
+            ...cur,
+            teams,
+            ...(cur.suddenDeath
+              ? {
+                  suddenDeathWinnerId: t.id,
+                  tieBreakReason: `Chiến thắng Câu Hỏi Phụ Quyết Định (Sudden Death)!`,
+                }
+              : {}),
+          };
+          partyMatchRef.current = nextMatch;
+          onUpdatePartyMatch(nextMatch);
+        }
+      } else {
+        captureBreakdown = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: false,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: 1,
+        });
+      }
+
+      // Check In-Battle Evolution trigger (Đá Tiến Hóa OR Combo ×3 Free!)
+      const shouldEvolve =
+        usedEvoStone || (nextComboValue > 0 && nextComboValue % 3 === 0);
+      const evoTriggerLabel = usedEvoStone
+        ? 'KÍCH HOẠT ĐÁ TIẾN HÓA'
+        : `COMBO ×${nextComboValue} · TIẾN HÓA MIỄN PHÍ!`;
+
+      // Check Mystery Egg trigger (Perfect group_id Reading/Listening cluster!)
+      const gid = question.groupId?.trim();
+      const shouldHatchMysteryEgg =
+        Boolean(gid) &&
+        Boolean(groupMeta.total && groupMeta.total >= 2) &&
+        groupMeta.position === groupMeta.total &&
+        (groupMistakesRef.current.get(gid!) ?? 0) === 0 &&
+        !groupHatchedRef.current.has(gid!);
+
+      const earnedScore = captureBreakdown.totalPoints;
+      setComboPopKey((k) => k + 1);
+      if (nextComboValue >= 3 || shieldsLeft > 0) {
+        triggerHitStopJuice();
+      }
+      setLastReward({
+        gold: earnedGold,
+        score: earnedScore,
+        isNew: isNewCatch,
+        teamSummary: teamSummaryText,
+        breakdown: captureBreakdown,
+      });
+
+      showScoreBreakdown(captureBreakdown, activeAccent);
+
+      // Beat 1: Answer Emerald Glow + Orb 140ms Anticipation Pullback
+      setPhase('ANSWER_RIGHT');
+      // Beat 2: Parabolic Orb Throw + Motion Trail Ghosts
+      schedule(() => {
+        setPhase('THROW_ARC');
+        audioEngine.playSfx('throw');
+      }, 310);
+      // Beat 3: Impact Frame
+      schedule(() => {
+        setPhase('IMPACT');
+        audioEngine.playSfx('impact');
+      }, 850);
+      // Beat 4: Beam Absorption + Stage Zoom
+      schedule(() => {
+        setPhase('ABSORB_ZOOM');
+      }, 945);
+      // Beat 5: 3 Dramatic Orb Shakes
+      schedule(() => {
+        setPhase('SHAKE_1');
+        audioEngine.playSfx('shake', 0);
+      }, 1480);
+      schedule(() => {
+        setPhase('SHAKE_2');
+        audioEngine.playSfx('shake', 1);
+      }, 2240);
+      schedule(() => {
+        setPhase('SHAKE_3');
+        audioEngine.playSfx('shake', 2);
+      }, 3040);
+      // Beat 6: Capture Success + Optional In-Battle Evolution + Optional Mystery Egg!
+      schedule(() => {
+        setPhase('CAPTURE_SUCCESS');
+        audioEngine.playSfx('capture_success');
+
+        const rewardFloaters: Array<Omit<FloatingRewardItem, 'id'>> =
+          mode === 'solo'
+            ? [
+                { text: `+${earnedGold}G`, tone: 'gold', offsetX: -72, delayMs: 0 },
+                { text: `+${earnedScore} ĐIỂM`, tone: 'score', offsetX: 84, delayMs: 90 },
+              ]
+            : [{ text: `+${earnedScore} ĐIỂM`, tone: 'gold', offsetX: 0, delayMs: 0 }];
+
+        if (nextComboValue >= 2) {
+          rewardFloaters.push({
+            text: `x${nextComboValue} COMBO!`,
+            tone: 'combo',
+            offsetX: 0,
+            delayMs: 170,
+          });
+        }
+        pushFloatingRewards(rewardFloaters);
+
+        // Award In-Battle Evolution (+200 bonus + Dex unlock)
+        if (shouldEvolve) {
+          const evoBonus = 200;
+          onRecordEvolution?.(monster, evoBonus);
+          if (mode === 'solo') {
+            setSoloScore((s) => s + evoBonus);
+          } else if (partyMatchRef.current) {
+            const cur = partyMatchRef.current;
+            const teams: PartyMatchState['teams'] = [
+              { ...cur.teams[0] },
+              { ...cur.teams[1] },
+            ];
+            if (selectedTeamIdsForAllTeam && selectedTeamIdsForAllTeam.length > 0) {
+              teams.forEach((tm) => {
+                if (selectedTeamIdsForAllTeam.includes(tm.id)) {
+                  tm.score += evoBonus;
+                }
+              });
+            } else {
+              teams[cur.activeTeamIndex].score += evoBonus;
+            }
+            const nextMatch: PartyMatchState = { ...cur, teams };
+            partyMatchRef.current = nextMatch;
+            onUpdatePartyMatch(nextMatch);
+          }
+          schedule(() => {
+            setPendingEvolution({
+              monster,
+              triggerLabel: evoTriggerLabel,
+              teamLabel: evolutionTeamLabel,
+              bonusPoints: evoBonus,
+            });
+          }, 520);
+        }
+
+        // Award Mystery Egg Hatch (Random Rare/Boss Monster + 150 bonus!)
+        if (shouldHatchMysteryEgg && gid) {
+          groupHatchedRef.current.add(gid);
+          const hatched = questionDeck.rollRareOrBossMonster(regionId);
+          const eggBonus = 150;
+          const kindLabel =
+            groupMeta.kind === 'listening'
+              ? 'LISTENING'
+              : groupMeta.kind === 'reading'
+                ? 'READING'
+                : 'READING & LISTENING';
+
+          onRecordCapture(hatched, hatched.goldReward, eggBonus, nextComboValue);
+          if (mode === 'solo') {
+            setSoloScore((s) => s + eggBonus);
+            setStageCapturedCount((c) => c + 1);
+          } else if (partyMatchRef.current) {
+            const cur = partyMatchRef.current;
+            const teams: PartyMatchState['teams'] = [
+              { ...cur.teams[0] },
+              { ...cur.teams[1] },
+            ];
+            if (selectedTeamIdsForAllTeam && selectedTeamIdsForAllTeam.length > 0) {
+              teams.forEach((tm) => {
+                if (selectedTeamIdsForAllTeam.includes(tm.id)) {
+                  tm.score += eggBonus;
+                  tm.capturedCount += 1;
+                  tm.capturedMonsters = [...(tm.capturedMonsters ?? []), hatched.id];
+                }
+              });
+            } else {
+              const target = teams[cur.activeTeamIndex];
+              target.score += eggBonus;
+              target.capturedCount += 1;
+              target.capturedMonsters = [...(target.capturedMonsters ?? []), hatched.id];
+            }
+            const nextMatch: PartyMatchState = { ...cur, teams };
+            partyMatchRef.current = nextMatch;
+            onUpdatePartyMatch(nextMatch);
+          }
+
+          schedule(
+            () => {
+              setPendingMysteryEgg({
+                monster: hatched,
+                groupKindLabel: kindLabel,
+                teamLabel: evolutionTeamLabel,
+              });
+            },
+            shouldEvolve ? 680 : 540
+          );
+        }
+      }, 3720);
+    },
+    [
+      activeOrbTier,
+      evolutionStoneArmed,
+      groupMeta.kind,
+      groupMeta.position,
+      groupMeta.total,
+      isRedemption,
+      isUnlimitedTime,
+      maxTime,
+      mode,
+      monster,
+      onConsumeOrb,
+      onRecordAnswerStat,
+      onRecordCapture,
+      onRecordEvolution,
+      onUpdatePartyMatch,
+      pushFloatingRewards,
+      question.groupId,
+      regionId,
+      save.captured,
+      schedule,
+      shieldsLeft,
+      showScoreBreakdown,
+      soloCombo,
+      soloWager,
+      teamWagers,
+      timeLeft,
+      triggerAutoBuyBasicOrbsIfEmpty,
+      triggerHitStopJuice,
+    ]
+  );
+
+  // Confirm All-Team Mode Check-In & Simultaneous Throw
+  const handleConfirmAllTeamCheckin = useCallback(() => {
+    if (!allTeamCheckin) return;
+    const { selectedTeamIds, isDoubleScoreActive } = allTeamCheckin;
+    setAllTeamCheckin(null);
+
+    if (selectedTeamIds.length === 0) {
+      // No team answered correctly -> deduct wagers if any & show explanation!
+      recordMissedQuestion(question, monster);
+      if (partyMatchRef.current) {
+        const cur = partyMatchRef.current;
+        const teams: PartyMatchState['teams'] = [
+          { ...cur.teams[0] },
+          { ...cur.teams[1] },
+        ];
+        teams.forEach((tm, idx) => {
+          tm.combo = 0;
+          tm.streak = 0;
+          tm.totalTurns = (tm.totalTurns ?? 0) + 1;
+          const w = teamWagers[idx as 0 | 1] ?? 0;
+          if (w > 0) tm.score = Math.max(0, tm.score - w);
+        });
+        setTeamWagers([0, 0]);
+        const nextMatch: PartyMatchState = { ...cur, teams };
+        partyMatchRef.current = nextMatch;
+        onUpdatePartyMatch(nextMatch);
+      }
+      setExplainOpenedFromCapture(true);
+      explainReturnPhaseRef.current = 'EXPLAIN';
+      setPhase('EXPLAIN');
+      onShowToast?.('warn', 'Chưa có đội nào trả lời đúng câu này — mở bảng Giải thích!');
+      return;
+    }
+
+    audioEngine.playSfx('item_use');
+    executeCaptureSequence(selectedTeamIds, isDoubleScoreActive);
+  }, [
+    allTeamCheckin,
+    executeCaptureSequence,
+    monster,
+    onShowToast,
+    onUpdatePartyMatch,
+    question,
+    recordMissedQuestion,
+    teamWagers,
+  ]);
+
   // Handle Answer Selection
   const handleSelectAnswer = useCallback(
     (idx: 0 | 1 | 2 | 3) => {
-      if (phase !== 'QUESTION') return;
+      if (phase !== 'QUESTION' || bossWagerPending || allTeamCheckin) return;
       if (eliminatedIndices.includes(idx)) return;
 
       clearScheduledTimers();
@@ -1036,8 +1903,24 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
       // CORRECT ANSWER!
       audioEngine.playSfx('correct');
+      recordSectionStat(question.section, true);
 
-      const applyScoreModifiers = (
+      const isDoubleScoreActive = doubleScoreArmed;
+      if (isDoubleScoreActive) {
+        setDoubleScoreArmed(false);
+      }
+
+      // In All-Team Mode (Party), pause to let teacher tick winning teams in 1 click!
+      if (mode === 'party' && partyMatchRef.current?.turnMode === 'all_team') {
+        setShieldsLeft(0);
+        setAllTeamCheckin({
+          selectedTeamIds: [1, 2],
+          isDoubleScoreActive,
+        });
+        return;
+      }
+
+      const applyShieldScoreModifiers = (
         baseBreakdown: ScoreBreakdown,
         orbBonus: number,
         orbBonusLabel: string | null,
@@ -1056,15 +1939,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         return { ...baseBreakdown, totalPoints: total, chips };
       };
 
-      const isDoubleScoreActive = doubleScoreArmed;
-      if (isDoubleScoreActive) {
-        setDoubleScoreArmed(false);
-      }
-
-      // Check Boss Energy Shields:
-      // - Master Orb shatters ALL shields immediately and jumps straight to Capture!
-      // - Great Orb breaks 2 shields at once!
-      // - Basic Orb breaks 1 shield!
+      // Check Boss Energy Shields
       const shieldDamage =
         activeOrbTier === 'master' ? shieldsLeft : activeOrbTier === 'great' ? 2 : 1;
       const shieldsAfterHit = Math.max(0, shieldsLeft - shieldDamage);
@@ -1091,13 +1966,14 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             isUnlimitedTime,
             nextStreak: nextCombo,
           });
-          breakdown = applyScoreModifiers(
+          breakdown = applyShieldScoreModifiers(
             raw,
             activeOrbTier === 'great' ? 50 : 0,
             activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
             isDoubleScoreActive
           );
           setSoloCombo(nextCombo);
+          setSoloMaxCombo((m) => Math.max(m, nextCombo));
           setSoloScore((prev) => prev + breakdown.totalPoints);
           onRecordAnswerStat(true, nextCombo);
         } else if (partyMatchRef.current) {
@@ -1117,7 +1993,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             isUnlimitedTime,
             nextStreak,
           });
-          breakdown = applyScoreModifiers(
+          breakdown = applyShieldScoreModifiers(
             raw,
             activeOrbTier === 'great' ? 50 : 0,
             activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
@@ -1175,194 +2051,28 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         audioEngine.playSfx('shield_break');
       }
 
-      // FINAL CORRECT -> LAUNCH 6-BEAT CAPTURE SEQUENCE!
-      const isNewCatch = !save.captured[monster.id];
-      let earnedGold = 0;
-      let nextComboValue = 1;
-      let activeAccent = '#fde047';
-      let captureBreakdown: ScoreBreakdown;
-      const orbCaptureBonus =
-        activeOrbTier === 'master' ? 100 : activeOrbTier === 'great' ? 50 : 0;
-      const orbCaptureLabel =
-        activeOrbTier === 'master'
-          ? '+100 Cầu Huyền Thoại'
-          : activeOrbTier === 'great'
-            ? '+50 Cầu Siêu Cấp'
-            : null;
-
-      if (mode === 'solo') {
-        const nextCombo = soloCombo + 1;
-        nextComboValue = nextCombo;
-        const raw = calculateCorrectScore({
-          rarity: monster.rarity,
-          isShieldBreak: false,
-          timeLeft,
-          maxTime,
-          isUnlimitedTime,
-          nextStreak: nextCombo,
-        });
-        captureBreakdown = applyScoreModifiers(
-          raw,
-          orbCaptureBonus,
-          orbCaptureLabel,
-          isDoubleScoreActive
-        );
-        setSoloCombo(nextCombo);
-        setSoloScore((prev) => prev + captureBreakdown.totalPoints);
-        const comboMult = 1 + Math.min(1.5, (nextCombo - 1) * 0.2);
-        const rarityMult = monster.rarity === 'rare' ? 2 : 1;
-        earnedGold = Math.round(monster.goldReward * rarityMult * comboMult);
-        onConsumeOrb(activeOrbTier);
-        onRecordCapture(monster, earnedGold, captureBreakdown.totalPoints, nextCombo);
-        onRecordAnswerStat(true, nextCombo);
-      } else if (partyMatchRef.current) {
-        if (activeOrbTier === 'great' || activeOrbTier === 'master') {
-          setPartyUsedOrbs((prev) => ({
-            ...prev,
-            [activeOrbTier]: true,
-          }));
-        }
-        const cur = partyMatchRef.current;
-        const teams: PartyMatchState['teams'] = [
-          { ...cur.teams[0] },
-          { ...cur.teams[1] },
-        ];
-        const t = teams[cur.activeTeamIndex];
-        const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
-        nextComboValue = nextStreak;
-        const raw = calculateCorrectScore({
-          rarity: monster.rarity,
-          isShieldBreak: false,
-          timeLeft,
-          maxTime,
-          isUnlimitedTime,
-          nextStreak,
-        });
-        captureBreakdown = applyScoreModifiers(
-          raw,
-          orbCaptureBonus,
-          orbCaptureLabel,
-          isDoubleScoreActive
-        );
-        t.combo = nextStreak;
-        t.streak = nextStreak;
-        t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
-        t.correctCount += 1;
-        t.totalTurns = (t.totalTurns ?? 0) + 1;
-        t.capturedCount += 1;
-        t.capturedMonsters = [...(t.capturedMonsters ?? []), monster.id];
-        t.score += captureBreakdown.totalPoints;
-        activeAccent = getTeamMascot(t.mascotId).primaryColor;
-
-        const nextMatch: PartyMatchState = {
-          ...cur,
-          teams,
-          ...(cur.suddenDeath
-            ? {
-                suddenDeathWinnerId: t.id,
-                tieBreakReason: `Chiến thắng Câu Hỏi Phụ Quyết Định (Sudden Death)!`,
-              }
-            : {}),
-        };
-        partyMatchRef.current = nextMatch;
-        onUpdatePartyMatch(nextMatch);
-      } else {
-        captureBreakdown = calculateCorrectScore({
-          rarity: monster.rarity,
-          isShieldBreak: false,
-          timeLeft,
-          maxTime,
-          isUnlimitedTime,
-          nextStreak: 1,
-        });
-      }
-
-      const earnedScore = captureBreakdown.totalPoints;
-      setComboPopKey((k) => k + 1);
-      if (nextComboValue >= 3 || shieldsLeft > 0) {
-        triggerHitStopJuice();
-      }
-      setLastReward({
-        gold: earnedGold,
-        score: earnedScore,
-        isNew: isNewCatch,
-        breakdown: captureBreakdown,
-      });
-
-      // Immediately launch 1.6s Curved Score Breakdown flying from monster toward Active Team HUD!
-      showScoreBreakdown(captureBreakdown, activeAccent);
-
-      // Beat 1: Answer Emerald Glow + Orb 140ms Anticipation Pullback
-      setPhase('ANSWER_RIGHT');
-      // Beat 2: Parabolic Orb Throw + Motion Trail Ghosts
-      schedule(() => {
-        setPhase('THROW_ARC');
-        audioEngine.playSfx('throw');
-      }, 310);
-      // Beat 3: ~80ms High-Contrast Impact Frame + Hit-Stop Ring
-      schedule(() => {
-        setPhase('IMPACT');
-        audioEngine.playSfx('impact');
-      }, 850);
-      // Beat 4: Beam Absorption + Stage Zoom 1.15x
-      schedule(() => {
-        setPhase('ABSORB_ZOOM');
-      }, 945);
-      // Beat 5: 3 Dramatic Orb Shakes with Distinct Suspense Pauses (~380ms & ~420ms gaps)
-      schedule(() => {
-        setPhase('SHAKE_1');
-        audioEngine.playSfx('shake', 0);
-      }, 1480);
-      schedule(() => {
-        setPhase('SHAKE_2');
-        audioEngine.playSfx('shake', 1);
-      }, 2240);
-      schedule(() => {
-        setPhase('SHAKE_3');
-        audioEngine.playSfx('shake', 2);
-      }, 3040);
-      // Beat 6: Lock Click Joy Pop + Staggered Fireworks + Floating Elastic Rewards + Victory Banner!
-      schedule(() => {
-        setPhase('CAPTURE_SUCCESS');
-        audioEngine.playSfx('capture_success');
-
-        const rewardFloaters: Array<Omit<FloatingRewardItem, 'id'>> =
-          mode === 'solo'
-            ? [
-                { text: `+${earnedGold}G`, tone: 'gold', offsetX: -72, delayMs: 0 },
-                { text: `+${earnedScore} ĐIỂM`, tone: 'score', offsetX: 84, delayMs: 90 },
-              ]
-            : [{ text: `+${earnedScore} ĐIỂM`, tone: 'gold', offsetX: 0, delayMs: 0 }];
-
-        if (nextComboValue >= 2) {
-          rewardFloaters.push({
-            text: `x${nextComboValue} COMBO!`,
-            tone: 'combo',
-            offsetX: 0,
-            delayMs: 170,
-          });
-        }
-        pushFloatingRewards(rewardFloaters);
-      }, 3720);
+      executeCaptureSequence(null, isDoubleScoreActive);
     },
     [
       activeOrbTier,
+      allTeamCheckin,
+      bossWagerPending,
       clearScheduledTimers,
       doubleScoreArmed,
       eliminatedIndices,
+      executeCaptureSequence,
       isUnlimitedTime,
       loadNextQuestionForSameMonster,
       maxTime,
       mode,
-      monster,
-      onConsumeOrb,
+      monster.rarity,
       onRecordAnswerStat,
-      onRecordCapture,
       onUpdatePartyMatch,
       phase,
       pushFloatingRewards,
       question.correctIndex,
-      save.captured,
+      question.section,
+      recordSectionStat,
       schedule,
       shieldsLeft,
       showScoreBreakdown,
@@ -1373,10 +2083,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ]
   );
 
-  // Select Active Pokeball Tier [Q] Basic, [W] Great, [E] Master
+  // Select Active Pokeball Tier [Q] Basic, [W] Great, [O] Master
   const handleSelectOrbTier = useCallback(
     (tier: CaptureOrbTier) => {
-      if (phase !== 'QUESTION') return;
+      if (phase !== 'QUESTION' || bossWagerPending) return;
       if (tier === 'basic') {
         if (mode === 'solo' && save.inventory.orbs <= 0) {
           audioEngine.playSfx('fail');
@@ -1409,6 +2119,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       }
     },
     [
+      bossWagerPending,
       mode,
       partyUsedOrbs.great,
       partyUsedOrbs.master,
@@ -1420,16 +2131,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ]
   );
 
-  // Tactical Support Items [Z] 50/50, [X] Time Freeze +20s, [G] Hint Lens, [V] Combo Shield, [N] ×2 Score
+  // Tactical Support Items [Z] 50/50, [X] Time Freeze +20s, [G] Hint Lens, [V] Combo Shield, [N] ×2 Score, [U] Đá Tiến Hóa
   const handleUseItem = useCallback(
     (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => {
-      if (phase !== 'QUESTION') return;
+      if (phase !== 'QUESTION' || bossWagerPending) return;
 
       if (item === 'fifty_fifty' && eliminatedIndices.length > 0) return;
       if (item === 'time_crystal' && isUnlimitedTime) return;
       if (item === 'hint_lens' && hintLensActive) return;
       if (item === 'combo_shield' && comboShieldArmed) return;
       if (item === 'double_score' && doubleScoreArmed) return;
+      if (item === 'evolution_stone' && evolutionStoneArmed) return;
       if (item === 'stasis_net' && stasisActive) return;
 
       if (mode === 'solo') {
@@ -1448,11 +2160,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         hint_lens: 'LĂNG KÍNH GỢI Ý — SOI SÁNG TỪ KHÓA NGỮ PHÁP!',
         combo_shield: 'KHIÊN BẢO VỆ COMBO — KÍCH HOẠT!',
         double_score: 'BÙA NHÂN ĐÔI ĐIỂM (×2) — SẴN SÀNG BÙNG NỔ!',
+        evolution_stone: 'ĐÁ TIẾN HÓA — SẴN SÀNG TIẾN HÓA TRỰC TIẾP (+200 ĐIỂM)!',
         stasis_net: 'LƯỚI GIỮ CHÂN — KHÓA NĂNG LƯỢNG TINH LINH!',
       };
 
       setItemCutInText(labelMap[item]);
-      schedule(() => setItemCutInText(null), 620);
+      schedule(() => setItemCutInText(null), 650);
 
       if (item === 'fifty_fifty') {
         const wrongIndices = [0, 1, 2, 3].filter((i) => i !== question.correctIndex);
@@ -1470,14 +2183,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         setComboShieldArmed(true);
       } else if (item === 'double_score') {
         setDoubleScoreArmed(true);
+      } else if (item === 'evolution_stone') {
+        setEvolutionStoneArmed(true);
       } else if (item === 'stasis_net') {
         setStasisActive(true);
       }
     },
     [
+      bossWagerPending,
       comboShieldArmed,
       doubleScoreArmed,
       eliminatedIndices.length,
+      evolutionStoneArmed,
       hintLensActive,
       isUnlimitedTime,
       mode,
@@ -1490,7 +2207,50 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ]
   );
 
+  // Hotkey [E] & Floating Dock Button: Toggle Large Explanation Board cleanly anytime in battle
+  const handleToggleExplain = useCallback(() => {
+    if (pendingEvolution || pendingMysteryEgg || bossWagerPending) return;
+    if (phase === 'EXPLAIN') {
+      audioEngine.playSfx('click');
+      const ret = explainReturnPhaseRef.current;
+      if (ret === 'QUESTION' || ret === 'CAPTURE_SUCCESS') {
+        setExplainOpenedFromCapture(false);
+        setPhase(ret);
+      } else {
+        advanceAfterEncounter();
+      }
+      return;
+    }
+    if (phase === 'QUESTION' || phase === 'CAPTURE_SUCCESS') {
+      audioEngine.playSfx('click');
+      explainReturnPhaseRef.current = phase;
+      setExplainOpenedFromCapture(true);
+      setPhase('EXPLAIN');
+    }
+  }, [advanceAfterEncounter, bossWagerPending, pendingEvolution, pendingMysteryEgg, phase]);
+
   const handleConfirmContinue = useCallback(() => {
+    if (pendingEvolution) {
+      audioEngine.playSfx('click');
+      setPendingEvolution(null);
+      return;
+    }
+    if (pendingMysteryEgg) {
+      audioEngine.playSfx('click');
+      setPendingMysteryEgg(null);
+      return;
+    }
+    if (bossWagerPending) {
+      if (phase === 'QUESTION') {
+        audioEngine.playSfx('item_use');
+        setBossWagerPending(false);
+      }
+      return;
+    }
+    if (allTeamCheckin) {
+      handleConfirmAllTeamCheckin();
+      return;
+    }
     if (phase === 'QUESTION' && readingPrepPaused) {
       audioEngine.playSfx('click');
       setReadingPrepPaused(false);
@@ -1500,21 +2260,38 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       audioEngine.playSfx('click');
       advanceAfterEncounter();
     }
-  }, [advanceAfterEncounter, phase, readingPrepPaused]);
+  }, [
+    advanceAfterEncounter,
+    allTeamCheckin,
+    bossWagerPending,
+    handleConfirmAllTeamCheckin,
+    pendingEvolution,
+    pendingMysteryEgg,
+    phase,
+    readingPrepPaused,
+  ]);
 
   const handleTogglePassageZoom = useCallback(() => {
-    if (!hasPassage) return;
+    if (!hasPassage || bossWagerPending) return;
     audioEngine.playSfx('click');
     setPassageZoomOpen((v) => !v);
-  }, [hasPassage]);
+  }, [bossWagerPending, hasPassage]);
 
   const handleToggleTranscript = useCallback(() => {
-    if (!hasTranscript) return;
+    if (!hasTranscript || bossWagerPending) return;
     audioEngine.playSfx('click');
     setTranscriptOpen((v) => !v);
-  }, [hasTranscript]);
+  }, [bossWagerPending, hasTranscript]);
 
   const handleEscape = useCallback((): boolean => {
+    if (pendingEvolution) {
+      setPendingEvolution(null);
+      return true;
+    }
+    if (pendingMysteryEgg) {
+      setPendingMysteryEgg(null);
+      return true;
+    }
     if (passageZoomOpen) {
       setPassageZoomOpen(false);
       return true;
@@ -1523,8 +2300,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setTranscriptOpen(false);
       return true;
     }
+    if (phase === 'EXPLAIN' && explainReturnPhaseRef.current === 'QUESTION') {
+      setExplainOpenedFromCapture(false);
+      setPhase('QUESTION');
+      return true;
+    }
     return false;
-  }, [passageZoomOpen, transcriptOpen]);
+  }, [passageZoomOpen, pendingEvolution, pendingMysteryEgg, phase, transcriptOpen]);
 
   // Register controls for global Keyboard + Gamepad router
   useEffect(() => {
@@ -1534,6 +2316,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       useItem: handleUseItem,
       confirmContinue: handleConfirmContinue,
       readQuestion: handleReadQuestion,
+      toggleExplain: handleToggleExplain,
       togglePassageZoom: handleTogglePassageZoom,
       toggleTranscript: handleToggleTranscript,
       teacherAdjustTeamScore: handleTeacherAdjustTeamScore,
@@ -1547,6 +2330,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     handleSelectAnswer,
     handleSelectOrbTier,
     handleTeacherAdjustTeamScore,
+    handleToggleExplain,
     handleTogglePassageZoom,
     handleToggleTranscript,
     handleUseItem,
@@ -1585,8 +2369,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
   // Smart Auto-Scale & Adaptive Answer Layout (0% clipping; >= 42 chars or multiline -> 1-column 4 full-width bars!)
   const maxOptionLength = Math.max(...options.map((o) => o.trim().length));
+  const isLargeTvFont = Boolean(save.teaching.largeTvFont);
   const { questionClass: smartQuestionFontClass, optionClass: smartOptionFontClass } =
-    getSmartFontSizes(question.question, maxOptionLength);
+    getSmartFontSizes(question.question, maxOptionLength, isLargeTvFont);
   const isSingleColumnAnswers = options.some(
     (o) => o.trim().length >= 42 || o.includes('\n')
   );
@@ -1670,6 +2455,16 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       }`}
     >
       <StageBackdrop bgKey={activeRegionInfo.bgKey}>
+        {/* Combo x3+ Gameshow Arena Edge Aura (subtle elemental rim glow) */}
+        {currentComboDisplay >= 3 && (
+          <div
+            className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-500"
+            style={{
+              boxShadow: `inset 0 0 70px ${elMeta.glow}, inset 0 0 22px rgba(250,204,21,0.38)`,
+            }}
+          />
+        )}
+
         {/* Full-screen 60fps Anime VFX Layer */}
         <BattleVfxLayer
           phase={phase}
@@ -1749,7 +2544,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   <div className="flex items-center gap-2.5">
                     {partyMatch.teams.map((t, tIdx) => {
                       const teamIdx = tIdx as 0 | 1;
-                      const isActiveTurn = partyMatch.activeTeamIndex === tIdx;
+                      const otherTeam = partyMatch.teams[tIdx === 0 ? 1 : 0];
+                      const isLeading = t.score > otherTeam.score && t.score > 0;
+                      const isActiveTurn = isAllTeamMode || partyMatch.activeTeamIndex === tIdx;
                       const mascot = getTeamMascot(t.mascotId);
                       const isCelebrating = isActiveTurn && isLeftPedestalCelebrating;
                       const isDazed = isActiveTurn && isLeftPedestalDazed;
@@ -1773,8 +2570,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                               : undefined
                           }
                         >
+                          {/* Leading Team Glowing Crown */}
+                          {isLeading && (
+                            <span
+                              title={`${t.name} đang dẫn đầu!`}
+                              className="pointer-events-none absolute -top-2.5 -left-2 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(250,204,21,0.9)]"
+                            >
+                              <Crown className="h-3.5 w-3.5 fill-slate-950/20" />
+                            </span>
+                          )}
+
                           {/* Turn-Switch Shockwave Ring on Active Card */}
-                          {isActiveTurn && turnSwitchSeq > 0 && (
+                          {isActiveTurn && turnSwitchSeq > 0 && !isAllTeamMode && (
                             <div
                               key={`ring-${t.id}-${turnSwitchSeq}`}
                               className="animate-mascot-turn-ring pointer-events-none absolute -inset-1 rounded-xl border-2"
@@ -1784,10 +2591,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
                           {/* Team Mascot (Active scaled 1.15x with Neon Halo!) */}
                           <div
-                            key={isActiveTurn ? `pop-${t.id}-${turnSwitchSeq}` : `idle-${t.id}`}
+                            key={isActiveTurn && !isAllTeamMode ? `pop-${t.id}-${turnSwitchSeq}` : `idle-${t.id}`}
                             className={`shrink-0 transition-transform duration-300 ${
                               isActiveTurn
-                                ? 'animate-mascot-turn-pop scale-[1.15]'
+                                ? `${!isAllTeamMode ? 'animate-mascot-turn-pop' : ''} scale-[1.12]`
                                 : 'scale-95'
                             }`}
                           >
@@ -1811,7 +2618,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                                 style={{ color: mascot.primaryColor }}
                               >
                                 <Zap className="h-3 w-3 fill-current shrink-0" />
-                                <span>LƯỢT {t.name}</span>
+                                <span>{isAllTeamMode ? 'ĐỒNG LOẠT' : `LƯỢT ${t.name}`}</span>
                               </div>
                             ) : (
                               <div className="text-[10px] font-semibold text-slate-400 whitespace-nowrap">
@@ -1875,13 +2682,30 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     })}
                   </div>
 
-                  {/* Compact Live Tug-of-War Progress Strip underneath Team Cards */}
-                  <div className="hidden lg:block w-full max-w-[430px]">
-                    <ScoreTugOfWarBar
-                      team1={partyMatch.teams[0]}
-                      team2={partyMatch.teams[1]}
-                      suddenDeath={partyMatch.suddenDeath}
-                    />
+                  {/* Compact Live Tug-of-War + All-Team Mode Toggle underneath Team Cards */}
+                  <div className="flex items-center gap-2 w-full max-w-[440px]">
+                    <div className="hidden lg:block flex-1 min-w-0">
+                      <ScoreTugOfWarBar
+                        team1={partyMatch.teams[0]}
+                        team2={partyMatch.teams[1]}
+                        suddenDeath={partyMatch.suddenDeath}
+                      />
+                    </div>
+                    {!partyMatch.suddenDeath && (
+                      <button
+                        type="button"
+                        onClick={handleTogglePartyTurnMode}
+                        title="Chuyển nhanh giữa Xoay Vòng Từng Đội và Đồng Loạt Cả Lớp"
+                        className={`tv-focusable shrink-0 flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[10px] xl:text-[11px] font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                          isAllTeamMode
+                            ? 'border-amber-300 bg-amber-400/25 text-amber-200 shadow-[0_0_12px_rgba(250,204,21,0.45)]'
+                            : 'border-sky-400/50 bg-slate-900/85 text-sky-200 hover:border-sky-300'
+                        }`}
+                      >
+                        <Users className="h-3 w-3 shrink-0" />
+                        <span>{isAllTeamMode ? 'Đồng Loạt Cả Lớp' : 'Xoay Vòng Từng Đội'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )
@@ -1892,7 +2716,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               <div className="min-w-0 text-right space-y-0.5">
                 <div className="flex items-center justify-end gap-1.5 text-[11px] xl:text-xs font-extrabold tracking-wide">
                   <span style={{ color: activeRegionInfo.accentColor }} className="shrink-0">
-                    {activeRegionInfo.name}
+                    {isRedemption ? '⚔️ VÒNG PHỤC THÙ' : stageLaunch?.stageLabel || activeRegionInfo.name}
                   </span>
                   <span aria-hidden="true" className="text-slate-500">·</span>
                   <span className="text-sky-300 shrink-0">{question.className}</span>
@@ -1905,7 +2729,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     <span className="text-amber-300">
                       {partyMatch.suddenDeath
                         ? '⚡ VÒNG PHỤ'
-                        : `Vòng ${partyMatch.currentRound}/${partyMatch.config.totalRounds}`}
+                        : isRedemption
+                          ? `Giải cứu ${questionIndexDisplay}/${totalQuestionsInTest}`
+                          : `Vòng ${partyMatch.currentRound}/${partyMatch.config.totalRounds}`}
                     </span>
                   ) : (
                     <span className="text-amber-300 truncate max-w-[110px]">{question.section}</span>
@@ -1927,12 +2753,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               />
             </div>
 
-            {/* TOP-RIGHT: Independent 72x72 Action & Support Dock (1-6 + 7-8) + Utility Controls */}
+            {/* TOP-RIGHT: Independent 72x72 Action & Support Dock + Utility Controls */}
             <div className="flex items-start gap-2 shrink-0">
               <TopRightActionDock
                 mode={mode}
                 inventory={save.inventory}
-                disabled={phase !== 'QUESTION'}
+                disabled={phase !== 'QUESTION' || bossWagerPending || Boolean(allTeamCheckin)}
                 compact={hasPassage}
                 activeOrbTier={activeOrbTier}
                 onSelectOrbTier={handleSelectOrbTier}
@@ -1942,6 +2768,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 hintActive={hintLensActive}
                 comboShieldArmed={comboShieldArmed}
                 doubleScoreArmed={doubleScoreArmed}
+                evolutionStoneArmed={evolutionStoneArmed}
                 partyUsedOrbs={partyUsedOrbs}
               />
 
@@ -2094,13 +2921,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
             <div
               className={`relative flex-1 min-h-0 ${
-                hasPassage
+                hasPassage && !bossWagerPending
                   ? 'grid grid-cols-12 items-stretch gap-3 p-2.5'
                   : 'grid grid-cols-12 items-center px-6 py-2'
               }`}
             >
-              {/* READING SPLIT-SCREEN LEFT COLUMN (7 cols) OR LEFT DUEL PEDESTAL (5 cols) */}
-              {hasPassage && question.passage ? (
+              {/* READING SPLIT-SCREEN LEFT COLUMN (7 cols — hidden during Boss Wager) OR LEFT DUEL PEDESTAL (5 cols) */}
+              {hasPassage && question.passage && !bossWagerPending ? (
                 <div className="col-span-7 flex min-h-0 flex-col gap-2 z-20">
                   <div className="flex-1 min-h-0">
                     <ReadingPassagePanel
@@ -2251,12 +3078,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               )}
 
               {/* OPEN CENTER FLIGHT LANE (2 cols in Duel Mode) */}
-              {!hasPassage && <div className="col-span-2 h-full" />}
+              {!(hasPassage && !bossWagerPending) && <div className="col-span-2 h-full" />}
 
               {/* RIGHT PEDESTAL: Floating Rarity Nameplate + Wild Monster (max-h-34vh) + Parabolic Capture Target */}
               <div
                 className={`relative flex h-full flex-col items-center justify-end pb-3 transition-transform duration-500 ease-out ${
-                  hasPassage ? 'col-span-5 min-h-0' : 'col-span-5'
+                  hasPassage && !bossWagerPending ? 'col-span-5 min-h-0' : 'col-span-5'
                 }`}
                 style={{
                   transform: isStageZoomed ? 'scale(1.14)' : 'scale(1)',
@@ -2564,8 +3391,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             </div>
 
-            {/* LISTENING PLAYER BAR (Docked cleanly at bottom of Arena when Listening without Passage) */}
-            {hasListening && !hasPassage && (
+            {/* LISTENING PLAYER BAR (Docked cleanly at bottom of Arena when Listening without Passage — hidden during Boss Wager) */}
+            {hasListening && !hasPassage && !bossWagerPending && (
               <div className="relative z-20 px-3.5 pb-2 shrink-0">
                 <ListeningPlayerBar
                   playback={listeningState}
@@ -2582,6 +3409,86 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             )}
 
+            {/* ALL-TEAM MODE QUICK TEAM CHECK-IN BAR (Đồng Loạt Cả Lớp — Large Wireless-Mouse Targets) */}
+            {phase === 'QUESTION' && allTeamCheckin && partyMatch && (
+              <div className="animate-banner-in absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
+                <div className="jrpg-panel-gold clip-angled w-full max-w-4xl border-emerald-400/95 bg-slate-950/95 px-6 py-4 shadow-[0_0_54px_rgba(16,185,129,0.52)] flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-2 flex-1 min-w-[280px]">
+                    <div className="flex items-center gap-2 font-display text-xs xl:text-sm font-black uppercase tracking-wider text-emerald-300">
+                      <Users className="h-4 w-4" />
+                      <span>ĐỒNG LOẠT CẢ LỚP — CHỌN NHANH CÁC ĐỘI TRẢ LỜI ĐÚNG:</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {partyMatch.teams.map((tm) => {
+                        const checked = allTeamCheckin.selectedTeamIds.includes(tm.id);
+                        const msc = getTeamMascot(tm.mascotId);
+                        return (
+                          <button
+                            key={tm.id}
+                            type="button"
+                            onClick={() => {
+                              audioEngine.playSfx('click');
+                              setAllTeamCheckin((prev) => {
+                                if (!prev) return prev;
+                                const exists = prev.selectedTeamIds.includes(tm.id);
+                                return {
+                                  ...prev,
+                                  selectedTeamIds: exists
+                                    ? prev.selectedTeamIds.filter((id) => id !== tm.id)
+                                    : [...prev.selectedTeamIds, tm.id],
+                                };
+                              });
+                            }}
+                            style={
+                              checked
+                                ? {
+                                    borderColor: msc.primaryColor,
+                                    boxShadow: `0 0 22px ${msc.glowRgba.replace('0.85', '0.55')}`,
+                                  }
+                                : undefined
+                            }
+                            className={`btn-juice flex min-h-[56px] items-center gap-3 rounded-xl border-2 px-5 py-2.5 font-display text-base xl:text-lg font-black transition-all cursor-pointer ${
+                              checked
+                                ? 'bg-slate-900/95 text-white scale-[1.02]'
+                                : 'bg-slate-900/75 border-slate-700 text-slate-400 hover:border-slate-500'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-6 w-6 items-center justify-center rounded-md border-2 shrink-0 ${
+                                checked
+                                  ? 'bg-emerald-400 border-emerald-200 text-slate-950'
+                                  : 'bg-slate-800 border-slate-600'
+                              }`}
+                            >
+                              {checked && <Check className="h-4 w-4 stroke-[3.2]" />}
+                            </span>
+                            <TeamMascotArtwork
+                              mascotId={tm.mascotId}
+                              active={checked}
+                              dimmed={!checked}
+                              className="h-9 w-9 shrink-0"
+                            />
+                            <span style={{ color: checked ? msc.primaryColor : undefined }}>
+                              {tm.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleConfirmAllTeamCheckin}
+                    className="tv-focusable btn-3d-cta clip-angled-sm bg-gradient-to-r from-emerald-400 via-teal-300 to-sky-400 px-7 py-3.5 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                    style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
+                  >
+                    Chốt &amp; Ném Cầu Đồng Loạt ➔
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Beat 6: CAPTURE SUCCESS BANNER */}
             {phase === 'CAPTURE_SUCCESS' && (
               <div className="animate-victory-banner absolute inset-x-0 bottom-3 z-30 flex justify-center px-6">
@@ -2589,7 +3496,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2 text-emerald-300 font-display text-xs xl:text-sm font-black tracking-widest">
                       <Sparkles className="h-4 w-4" />
-                      <span>THU PHỤC THÀNH CÔNG!</span>
+                      <span>{isRedemption ? 'GIẢI CỨU THÀNH CÔNG!' : 'THU PHỤC THÀNH CÔNG!'}</span>
                       {lastReward.isNew && mode === 'solo' && (
                         <span className="text-amber-300">· TINH LINH MỚI</span>
                       )}
@@ -2606,7 +3513,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         </>
                       ) : (
                         <span className="flex items-center gap-2 text-amber-300">
-                          {partyMatch && (
+                          {partyMatch && !isAllTeamMode && (
                             <TeamMascotArtwork
                               mascotId={partyMatch.teams[partyMatch.activeTeamIndex].mascotId}
                               active
@@ -2615,9 +3522,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                           )}
                           <span>
                             +{lastReward.score} Điểm cho{' '}
-                            {partyMatch
-                              ? partyMatch.teams[partyMatch.activeTeamIndex].name
-                              : 'đội'}
+                            {lastReward.teamSummary ||
+                              (partyMatch
+                                ? partyMatch.teams[partyMatch.activeTeamIndex].name
+                                : 'đội')}
                           </span>
                         </span>
                       )}
@@ -2634,6 +3542,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       type="button"
                       onClick={() => {
                         audioEngine.playSfx('click');
+                        explainReturnPhaseRef.current = 'CAPTURE_SUCCESS';
                         setExplainOpenedFromCapture(true);
                         setPhase('EXPLAIN');
                       }}
@@ -2641,7 +3550,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       style={{ '--cta-ledge': '#0f172a' } as React.CSSProperties}
                     >
                       <BookOpen className="h-4 w-4 text-sky-300" />
-                      <span>Giải Thích</span>
+                      <span>Giải Thích [E]</span>
                     </button>
 
                     <button
@@ -2667,7 +3576,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     Đã Hết Cầu Thu Phục Hoặc Tim!
                   </h2>
                   <p className="text-base text-slate-200 leading-relaxed">
-                    Bạn có thể ghé <strong>Cửa Hàng</strong> mua thêm Cầu Thu Phục bằng Vàng, hoặc quay lại <strong>Bản Đồ Săn Thú</strong> để tự động nạp lại 5 Cầu & hồi đầy Tim miễn phí!
+                    Hệ thống tự động mua Cầu Thường cần tối thiểu <strong>45 Vàng/quả</strong> khi còn Tim. Bạn có thể ghé <strong>Cửa Hàng</strong> mua thêm vật phẩm bằng Vàng, hoặc quay lại <strong>Bản Đồ Săn Thú</strong> để tự động nạp lại 5 Cầu & hồi đầy Tim miễn phí!
                   </p>
                   <div className="flex items-center justify-center gap-4 pt-2">
                     <button
@@ -2706,23 +3615,162 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             )}
           </div>
 
-          {/* ==================== TIER 3: FRAMELESS FLOATING QUESTION & 40% FROSTED GLASS ANSWERS (~42% HEIGHT) ==================== */}
-          <div
-            className={`shrink-0 max-h-[54vh] overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5 ${
-              phase === 'ANSWER_WRONG' ? 'animate-question-wobble' : ''
-            }`}
-          >
-            {/* Floating 40% Frosted Glass Question Card (No enclosing outer dark frame) */}
+          {/* ==================== TIER 3: BOSS WAGER LOCK PANEL OR FRAMELESS 40% FROSTED GLASS Q&A ==================== */}
+          {bossWagerPending ? (
+            <div className="shrink-0 flex justify-center pb-1">
+              {phase === 'QUESTION' ? (
+                <div className="animate-banner-in jrpg-panel-gold clip-angled w-full max-w-4xl border-fuchsia-400/95 bg-slate-950/88 backdrop-blur-md px-6 py-4 xl:py-5 shadow-[0_0_54px_rgba(217,70,239,0.45)] space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-400/25 pb-2.5">
+                    <div className="flex items-center gap-2.5 font-display text-base xl:text-lg font-black text-amber-300 uppercase tracking-wider">
+                      <Crown className="h-6 w-6 text-fuchsia-300" />
+                      <span>VÒNG BOSS CƯỢC ĐIỂM · {monster.name}</span>
+                    </div>
+                    <span className="text-xs xl:text-sm font-bold text-slate-200">
+                      Trả lời đúng <strong className="text-emerald-300">×2 điểm cược</strong> · Trả lời sai <strong className="text-rose-300">mất điểm cược</strong>
+                    </span>
+                  </div>
+
+                  <p className="text-xs xl:text-sm font-semibold text-fuchsia-200/90">
+                    Câu hỏi và đáp án đang được niêm phong. Hãy chọn mức điểm muốn cược rồi bấm <strong>Xác Nhận &amp; Mở Câu Hỏi</strong>!
+                  </p>
+
+                  {mode === 'solo' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs xl:text-sm font-extrabold text-slate-200">
+                          Mức cược (Hiện có <strong className="text-amber-300 tabular-nums">{soloScore}đ</strong>):
+                        </span>
+                        {[0, 100, 200, 500].map((amt) => {
+                          const disabledAmt = amt > soloScore;
+                          const selected = soloWager === amt;
+                          return (
+                            <button
+                              key={amt}
+                              type="button"
+                              disabled={disabledAmt}
+                              onClick={() => {
+                                audioEngine.playSfx('click');
+                                setSoloWager(amt);
+                              }}
+                              className={`rounded-xl border-2 px-4 py-2 font-display text-sm xl:text-base font-black transition-all ${
+                                disabledAmt
+                                  ? 'border-slate-700 bg-slate-900/50 text-slate-600 cursor-not-allowed'
+                                  : selected
+                                    ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_18px_rgba(250,204,21,0.8)] cursor-pointer'
+                                    : 'border-slate-600 bg-slate-900 text-slate-200 hover:border-amber-300 cursor-pointer'
+                              }`}
+                            >
+                              {amt === 0 ? 'Không cược' : `${amt}đ`}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.playSfx('item_use');
+                          setBossWagerPending(false);
+                        }}
+                        className="tv-focusable btn-3d-cta clip-angled-sm bg-gradient-to-r from-amber-300 via-yellow-300 to-fuchsia-400 px-6 py-2.5 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                        style={{ '--cta-ledge': '#86198f' } as React.CSSProperties}
+                      >
+                        Xác Nhận &amp; Mở Câu Hỏi ➔
+                      </button>
+                    </div>
+                  ) : (
+                    partyMatch && (
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex flex-wrap items-center gap-4">
+                          {(isAllTeamMode
+                            ? [0, 1]
+                            : [partyMatch.activeTeamIndex]
+                          ).map((idx) => {
+                            const tm = partyMatch.teams[idx as 0 | 1];
+                            const currentWager = teamWagers[idx as 0 | 1];
+                            const msc = getTeamMascot(tm.mascotId);
+                            return (
+                              <div key={tm.id} className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className="text-sm font-black whitespace-nowrap"
+                                  style={{ color: msc.primaryColor }}
+                                >
+                                  {tm.name} ({tm.score}đ):
+                                </span>
+                                {[0, 100, 200, 500].map((amt) => {
+                                  const disabledAmt = amt > tm.score;
+                                  const selected = currentWager === amt;
+                                  return (
+                                    <button
+                                      key={amt}
+                                      type="button"
+                                      disabled={disabledAmt}
+                                      onClick={() => {
+                                        audioEngine.playSfx('click');
+                                        setTeamWagers((prev) => {
+                                          const next: [number, number] = [prev[0], prev[1]];
+                                          next[idx as 0 | 1] = amt;
+                                          return next;
+                                        });
+                                      }}
+                                      className={`rounded-xl border-2 px-3 py-1.5 font-display text-sm font-black transition-all ${
+                                        disabledAmt
+                                          ? 'border-slate-700 bg-slate-900/50 text-slate-600 cursor-not-allowed'
+                                          : selected
+                                            ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(250,204,21,0.75)] cursor-pointer'
+                                            : 'border-slate-600 bg-slate-900 text-slate-200 hover:border-amber-300 cursor-pointer'
+                                      }`}
+                                    >
+                                      {amt === 0 ? '0' : `${amt}đ`}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audioEngine.playSfx('item_use');
+                            setBossWagerPending(false);
+                          }}
+                          className="tv-focusable btn-3d-cta clip-angled-sm bg-gradient-to-r from-amber-300 via-yellow-300 to-fuchsia-400 px-6 py-2.5 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                          style={{ '--cta-ledge': '#86198f' } as React.CSSProperties}
+                        >
+                          Xác Nhận &amp; Mở Câu Hỏi ➔
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              ) : (
+                <div className="jrpg-panel-gold clip-angled-sm flex items-center justify-center gap-3 border-fuchsia-400/80 bg-slate-950/75 px-8 py-4 text-center backdrop-blur-md">
+                  <Crown className="h-6 w-6 text-amber-300 animate-pulse" />
+                  <span className="font-display text-base xl:text-xl font-black text-amber-200 tracking-wide">
+                    BOSS HUYỀN THOẠI ĐANG XUẤT HIỆN — CHUẨN BỊ ĐẶT CƯỢC ĐIỂM...
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
             <div
-              className={`shrink-0 flex flex-col gap-2 rounded-2xl border bg-slate-950/38 backdrop-blur-md backdrop-saturate-150 px-4 py-2.5 xl:px-5 xl:py-3 shadow-[0_8px_24px_rgba(2,6,23,0.34),inset_0_1px_0_rgba(255,255,255,0.24)] transition-colors ${
+              className={`shrink-0 max-h-[54vh] overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5 ${
+                phase === 'ANSWER_WRONG' ? 'animate-question-wobble' : ''
+              }`}
+            >
+              {/* Floating 40% Frosted Glass Question Card (No enclosing outer dark frame) */}
+            <div
+              className={`shrink-0 flex flex-col gap-2 rounded-2xl border bg-slate-950/40 backdrop-blur-md backdrop-saturate-150 px-4 py-2.5 xl:px-5 xl:py-3 shadow-[0_8px_28px_rgba(2,6,23,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] transition-colors ${
                 phase === 'ANSWER_WRONG'
                   ? 'border-rose-400/90 shadow-[0_0_32px_rgba(244,63,94,0.6)]'
-                  : 'border-white/25'
+                  : 'border-white/30'
               }`}
             >
               {/* Clean Top Question Header Strip */}
               <div className="shrink-0 flex items-center justify-between gap-3 border-b border-white/20 pb-1.5">
-                <div className="flex items-center gap-2 text-xs xl:text-sm font-bold min-w-0 [text-shadow:0_2px_6px_rgba(2,6,23,0.92)]">
+                <div className="flex items-center gap-2 text-xs xl:text-sm font-bold min-w-0 [text-shadow:0_2px_4px_rgba(2,6,23,0.98),0_0_12px_rgba(2,6,23,0.85)]">
                   <span className="text-amber-300 shrink-0">{question.section}</span>
                   <span aria-hidden="true" className="text-slate-300/70">·</span>
                   <span className="font-display text-emerald-300 tabular-nums shrink-0">
@@ -2730,7 +3778,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   </span>
                   <span aria-hidden="true" className="text-slate-300/70 hidden xl:inline">·</span>
                   <span className="hidden xl:inline text-slate-200/90 text-xs whitespace-nowrap">
-                    Phím A/B/C/D chọn đáp án · 1–6 dùng vật phẩm
+                    [1–4] Đáp án · [E] Giải thích · [R] Phát lại · [B] Tập trung
                   </span>
                 </div>
 
@@ -2786,7 +3834,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
 
               {/* Hint Lens Active Banner */}
               {hintLensActive && (
-                <div className="shrink-0 flex items-center gap-2 rounded-lg bg-amber-500/30 backdrop-blur-md border border-amber-300/70 px-3 py-1 text-xs xl:text-sm font-bold text-amber-100 [text-shadow:0_1px_4px_rgba(2,6,23,0.9)]">
+                <div className="shrink-0 flex items-center gap-2 rounded-lg bg-amber-500/30 backdrop-blur-md border border-amber-300/70 px-3 py-1 text-xs xl:text-sm font-bold text-amber-100 [text-shadow:0_1px_4px_rgba(2,6,23,0.95)]">
                   <Sparkles className="h-4 w-4 text-amber-200 shrink-0" />
                   <span>
                     Lăng Kính Gợi Ý:{' '}
@@ -2800,10 +3848,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 </div>
               )}
 
-              {/* Formatted English Question Prompt (Zero Clipping + Strong Contrast Shadow over 40% Glass) */}
+              {/* Formatted English Question Prompt (Zero Clipping + Multi-Layer High Contrast Shadow over 40% Glass) */}
               <div
                 key={`q-${questionAnimKey}`}
-                className="animate-question-in shrink-0 flex items-start gap-3 py-0.5 [text-shadow:0_2px_10px_rgba(2,6,23,0.96)]"
+                className="animate-question-in shrink-0 flex items-start gap-3 py-0.5 [text-shadow:0_2px_4px_rgba(2,6,23,0.98),0_0_16px_rgba(2,6,23,0.9)]"
               >
                 {question.imageUrl && (
                   <img
@@ -2904,7 +3952,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         </span>
 
                         <span
-                          className={`font-bold whitespace-normal break-words min-w-0 flex-1 [text-shadow:0_2px_7px_rgba(2,6,23,0.95)] ${smartOptionFontClass}`}
+                          className={`font-bold whitespace-normal break-words min-w-0 flex-1 [text-shadow:0_2px_4px_rgba(2,6,23,0.98),0_0_14px_rgba(2,6,23,0.88)] ${smartOptionFontClass}`}
                         >
                           {opt}
                         </span>
@@ -2919,6 +3967,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* ==================== EXPLANATION SPOTLIGHT MODAL (88vw, max-w-[1280px]) ==================== */}
           {phase === 'EXPLAIN' && (() => {
@@ -2988,19 +4037,27 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       <FormattedQuestion
                         text={question.question}
                         filledAnswer={options[question.correctIndex]}
-                        sizeClassName="text-[22px] xl:text-[26px] leading-[1.5]"
+                        sizeClassName={
+                          isLargeTvFont
+                            ? 'text-[26px] xl:text-[32px] leading-[1.45]'
+                            : 'text-[22px] xl:text-[26px] leading-[1.5]'
+                        }
                         highlightKeywords
                       />
                     </div>
                   </div>
 
-                  {/* 2. Verbatim Correct Answer (26px bold) + Direct Wrong Answer Comparison */}
+                  {/* 2. Verbatim Correct Answer + Direct Wrong Answer Comparison */}
                   <div className="rounded-xl bg-emerald-950/80 border-2 border-[#34D399]/85 px-6 py-4 space-y-2 shadow-[0_0_26px_rgba(52,211,153,0.22)]">
                     <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-[#34D399]">
                       <CheckCircle2 className="h-4 w-4" />
                       <span>2. ĐÁP ÁN ĐÚNG NGUYÊN VĂN</span>
                     </div>
-                    <div className="text-[24px] xl:text-[26px] font-black text-white leading-snug whitespace-normal break-words">
+                    <div
+                      className={`font-black text-white leading-snug whitespace-normal break-words ${
+                        isLargeTvFont ? 'text-[28px] xl:text-[32px]' : 'text-[24px] xl:text-[26px]'
+                      }`}
+                    >
                       {OPTION_LETTERS[question.correctIndex]}. {options[question.correctIndex]}
                     </div>
                     {wrongSelectedText && (
@@ -3010,14 +4067,18 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     )}
                   </div>
 
-                  {/* 3. Vietnamese Grammar Explanation / Translation / Formula (22px-24px, line-height 1.6, framed keywords) */}
+                  {/* 3. Vietnamese Grammar Explanation / Translation / Formula */}
                   <div className="rounded-xl bg-slate-900/90 border border-amber-400/55 px-6 py-4 space-y-2">
                     <div className="text-xs xl:text-sm font-black uppercase tracking-wider text-amber-300">
                       3. GIẢI THÍCH TIẾNG VIỆT · DỊCH NGHĨA &amp; CÔNG THỨC NGỮ PHÁP
                     </div>
                     <FormattedExplanation
                       text={explanationText}
-                      className="text-[22px] xl:text-[24px] leading-[1.6]"
+                      className={
+                        isLargeTvFont
+                          ? 'text-[25px] xl:text-[28px] leading-[1.55]'
+                          : 'text-[22px] xl:text-[24px] leading-[1.6]'
+                      }
                     />
                   </div>
 
@@ -3099,6 +4160,215 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               activeLineIndex={listeningState.activeLineIndex}
               isPlaying={isListeningPlaying}
               onClose={() => setTranscriptOpen(false)}
+            />
+          )}
+
+          {/* SOLO STAGE / REDEMPTION COMPLETE SUMMARY MODAL (With Redemption CTA & Zalo PNG Export) */}
+          {phase === 'STAGE_COMPLETE' && (() => {
+            const stageAcc =
+              stageAnsweredCount > 0
+                ? Math.round((stageCorrectCount / stageAnsweredCount) * 100)
+                : 100;
+            const skillRows = Object.entries(sectionStats).map(([name, st]) => ({
+              name,
+              pct: st.total > 0 ? Math.round((st.correct / st.total) * 100) : 100,
+              correct: st.correct,
+              total: st.total,
+            }));
+            const hasNextStage =
+              stageLaunch?.stageIndex !== undefined &&
+              stageLaunch?.totalStages !== undefined &&
+              stageLaunch.stageIndex + 1 < stageLaunch.totalStages &&
+              Boolean(onLaunchNextStage);
+
+            return (
+              <div className="animate-banner-in fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-6">
+                <div className="jrpg-panel-gold clip-angled w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 xl:p-8 space-y-5 border-amber-300 shadow-[0_0_65px_rgba(250,204,21,0.4)]">
+                  <div className="text-center space-y-1.5">
+                    <div className="inline-flex items-center gap-2 rounded-lg bg-emerald-500/20 border border-emerald-400/70 px-3.5 py-1 text-xs xl:text-sm font-black uppercase tracking-widest text-emerald-300">
+                      <Trophy className="h-4 w-4 text-amber-300" />
+                      <span>
+                        {isRedemption
+                          ? 'HOÀN THÀNH VÒNG PHỤC THÙ!'
+                          : `CHINH PHỤC THÀNH CÔNG · ${stageLaunch?.stageLabel || activeRegionInfo.name}`}
+                      </span>
+                    </div>
+                    <h2 className="font-display text-2xl xl:text-4xl font-black text-white">
+                      {save.activeSelection.className} · {save.activeSelection.testName}
+                    </h2>
+                  </div>
+
+                  {/* Summary Stat Tiles */}
+                  <div className="grid grid-cols-4 gap-3 text-center">
+                    <div className="rounded-xl border border-amber-400/50 bg-slate-900/90 p-3">
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Tổng Điểm</div>
+                      <div className="font-display text-2xl font-black text-amber-300 tabular-nums">
+                        {soloScore.toLocaleString('vi-VN')}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-emerald-400/50 bg-slate-900/90 p-3">
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Độ Chính Xác</div>
+                      <div className="font-display text-2xl font-black text-emerald-300 tabular-nums">
+                        {stageAcc}%
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-sky-400/50 bg-slate-900/90 p-3">
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Tinh Linh Bắt</div>
+                      <div className="font-display text-2xl font-black text-sky-300 tabular-nums">
+                        {stageCapturedCount}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-orange-400/50 bg-slate-900/90 p-3">
+                      <div className="text-[11px] font-bold uppercase text-slate-400">Combo Cao Nhất</div>
+                      <div className="font-display text-2xl font-black text-orange-300 tabular-nums">
+                        ×{soloMaxCombo}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Per-Section Skill Accuracy Breakdown */}
+                  {skillRows.length > 0 && (
+                    <div className="rounded-xl border border-slate-700/80 bg-slate-900/85 p-4 space-y-2.5">
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                        Phân Tích Độ Chính Xác Theo Kỹ Năng
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {skillRows.map((row) => {
+                          const needsReview = row.pct < 70;
+                          return (
+                            <div
+                              key={row.name}
+                              className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 space-y-1"
+                            >
+                              <div className="flex items-center justify-between text-xs font-bold">
+                                <span className="text-slate-100 truncate">{row.name}</span>
+                                <span
+                                  className={
+                                    needsReview
+                                      ? 'text-rose-300 font-black whitespace-nowrap'
+                                      : 'text-emerald-300 font-black whitespace-nowrap'
+                                  }
+                                >
+                                  {row.pct}% ({row.correct}/{row.total})
+                                  {needsReview ? ' · Cần ôn thêm' : ''}
+                                </span>
+                              </div>
+                              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    needsReview
+                                      ? 'bg-gradient-to-r from-rose-500 to-amber-400'
+                                      : 'bg-gradient-to-r from-emerald-500 to-teal-300'
+                                  }`}
+                                  style={{ width: `${Math.max(5, row.pct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Action Buttons: Redemption Round + Zalo PNG + Next Stage + World Map */}
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    {!isRedemption && missedItems.length > 0 && onStartSoloRedemption && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.playSfx('boss_cutin');
+                          onStartSoloRedemption(missedItems, sectionStats, soloScore);
+                        }}
+                        className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-rose-500 via-orange-500 to-amber-400 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                        style={{ '--cta-ledge': '#9f1239' } as React.CSSProperties}
+                      >
+                        <Swords className="h-5 w-5" />
+                        <span>Vòng Phục Thù (Giải Cứu {missedItems.length} Tinh Linh)</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('capture_success');
+                        exportZaloSummaryPng({
+                          lessonTitle: `${save.activeSelection.className} · ${save.activeSelection.testName}`,
+                          stageLabel: stageLaunch?.stageLabel || activeRegionInfo.name,
+                          modeLabel: isRedemption ? 'VÒNG PHỤC THÙ' : 'CHINH PHỤC CHẶNG',
+                          entries: [
+                            {
+                              name: save.trainerName,
+                              score: soloScore,
+                              capturedCount: stageCapturedCount,
+                              accuracy: stageAcc,
+                              maxStreak: soloMaxCombo,
+                              accentColor: '#38bdf8',
+                              subtitle: activeRegionInfo.name,
+                            },
+                          ],
+                          sectionStats,
+                        });
+                        onShowToast?.(
+                          'ok',
+                          '📸 Đã tải ảnh tổng kết Tong_Ket_Tinh_Linh_Dai_Chien.png sẵn sàng gửi Zalo!'
+                        );
+                      }}
+                      className="tv-focusable btn-3d-cta clip-angled-sm flex items-center gap-2 bg-gradient-to-r from-sky-400 to-cyan-300 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                      style={{ '--cta-ledge': '#0369a1' } as React.CSSProperties}
+                    >
+                      <Camera className="h-5 w-5" />
+                      <span>Tải Ảnh Tổng Kết Gửi Zalo (.PNG)</span>
+                    </button>
+
+                    {hasNextStage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.playSfx('click');
+                          onLaunchNextStage?.();
+                        }}
+                        className="tv-focusable btn-3d-cta clip-angled-sm bg-emerald-400 hover:bg-emerald-300 px-5 py-2.5 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap"
+                        style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
+                      >
+                        Chặng Tiếp Theo ➔
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onGoToWorldMap();
+                      }}
+                      className="tv-focusable btn-3d-cta clip-angled-sm bg-slate-900 border border-slate-500 hover:bg-slate-800 px-5 py-2.5 text-sm xl:text-base font-bold text-slate-100 cursor-pointer whitespace-nowrap"
+                      style={{ '--cta-ledge': '#0f172a' } as React.CSSProperties}
+                    >
+                      Về Bản Đồ
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* IN-BATTLE EVOLUTION OVERLAY (Đá Tiến Hóa OR Combo ×3 Free!) */}
+          {pendingEvolution && (
+            <InBattleEvolutionOverlay
+              monster={pendingEvolution.monster}
+              triggerLabel={pendingEvolution.triggerLabel}
+              teamLabel={pendingEvolution.teamLabel}
+              bonusPoints={pendingEvolution.bonusPoints}
+              onComplete={() => setPendingEvolution(null)}
+            />
+          )}
+
+          {/* MYSTERY EGG HATCH OVERLAY (Perfect group_id Reading/Listening Mastery!) */}
+          {!pendingEvolution && pendingMysteryEgg && (
+            <MysteryEggOverlay
+              hatchedMonster={pendingMysteryEgg.monster}
+              groupKindLabel={pendingMysteryEgg.groupKindLabel}
+              teamLabel={pendingMysteryEgg.teamLabel}
+              onComplete={() => setPendingMysteryEgg(null)}
             />
           )}
         </div>

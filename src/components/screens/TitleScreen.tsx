@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -16,10 +16,14 @@ import {
 import { MONSTERS } from '../../data/monsters';
 import { filterQuestionsBySelection, getSelectionKey } from '../../data/questions';
 import { audioEngine } from '../../services/audioEngine';
-import { driveAssetStore, useDriveAssetsVersion } from '../../services/driveAssetStore';
 import { questionDeck } from '../../services/questionDeck';
-import { useTransparentSprite } from '../../services/transparentSpriteCache';
-import { ActiveTestSelection, DriveSyncStatus, SaveData, ScreenId } from '../../types/game';
+import {
+  ActiveTestSelection,
+  DriveSyncStatus,
+  ELEMENT_META,
+  SaveData,
+  ScreenId,
+} from '../../types/game';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
 import { QuickTestPickerModal } from '../common/ActiveTestSelector';
@@ -53,52 +57,52 @@ export const TITLE_MENU_ITEMS: Array<{
 }> = [
   {
     id: 'solo',
-    label: 'Chơi Đơn',
-    sub: 'Chơi xuyên suốt bài kiểm tra đang chọn ngay lập tức',
+    label: 'Chơi Đơn Nhanh',
+    sub: 'Vào trận ngay với bài kiểm tra đang chọn',
     icon: Play,
-    accent: 'from-sky-500 to-cyan-400',
+    accent: 'from-sky-400 to-cyan-300',
   },
   {
     id: 'party',
-    label: 'Thi Đấu 2 Đội (Lớp học / Tivi)',
-    sub: 'Chia 2 đội đối kháng 10 / 16 / 24 câu trên lớp',
+    label: 'Thi Đấu 2 Đội (Tivi)',
+    sub: '8 / 12 / 16 / 24 câu · Chế độ Đồng Loạt Cả Lớp',
     icon: Swords,
-    accent: 'from-amber-500 to-orange-500',
+    accent: 'from-amber-400 to-orange-500',
   },
   {
     id: 'world_map',
-    label: 'Bản Đồ Săn Thú',
-    sub: 'Chọn Lớp, Bài kiểm tra & 4 vùng đất Anime',
+    label: 'Bản Đồ Săn Thú & Chia Chặng',
+    sub: '6 vùng đất Anime · Chia chặng 12 câu & Boss Đại Chiến',
     icon: Compass,
-    accent: 'from-emerald-500 to-teal-400',
+    accent: 'from-emerald-400 to-teal-400',
   },
   {
     id: 'dex',
-    label: 'Bộ Sưu Tập (Monster Dex)',
-    sub: 'Xem 12 Tinh Linh & Tiến hóa bậc 2',
+    label: 'Bộ Sưu Tập',
+    sub: '54 loài · 108 hình thái',
     icon: BookOpen,
-    accent: 'from-violet-500 to-indigo-400',
+    accent: 'from-violet-400 to-indigo-400',
   },
   {
     id: 'shop',
     label: 'Cửa Hàng',
-    sub: 'Mua Cầu Thu Phục & Vật phẩm hỗ trợ',
+    sub: 'Cầu bắt thú & Đá Tiến Hóa',
     icon: ShoppingBag,
-    accent: 'from-pink-500 to-rose-400',
+    accent: 'from-pink-400 to-rose-400',
   },
   {
     id: 'questions',
-    label: 'Quản Lý Lớp & Bài Kiểm Tra',
-    sub: 'Tạo lớp, quản lý đề, nhập/xuất CSV 12 cột',
+    label: 'Quản Lý Đề',
+    sub: 'Drive & CSV 16 cột',
     icon: FileSpreadsheet,
-    accent: 'from-cyan-500 to-blue-400',
+    accent: 'from-cyan-400 to-blue-400',
   },
   {
     id: 'settings',
     label: 'Cài Đặt',
-    sub: 'Chế độ Giáo viên, Thứ tự đề, TTS & Sao lưu',
+    sub: 'Tivi, TTS & Phím tắt',
     icon: Settings,
-    accent: 'from-slate-400 to-slate-500',
+    accent: 'from-slate-300 to-slate-400',
   },
 ];
 
@@ -124,22 +128,50 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
-  const driveAssetsVersion = useDriveAssetsVersion();
-  const logoCandidates = useMemo(() => {
-    void driveAssetsVersion;
-    return driveAssetStore.getSpecialCandidates('logo_game', 'banner');
-  }, [driveAssetsVersion]);
-  const {
-    src: activeLogoSrc,
-    status: logoStatus,
-    handleError: handleLogoError,
-  } = useTransparentSprite(logoCandidates, {
-    removeInteriorPureWhite: true,
-    autoTrim: true,
-  });
-
   const capturedCount = Object.keys(save.captured).length;
-  const heroMonster = MONSTERS[11];
+  const [showcaseIndex, setShowcaseIndex] = useState(0);
+
+  // Rotating monster showcase: prioritize evolved/rare/recent captures, fallback to 6 iconic guardians
+  const showcaseRoster = useMemo(() => {
+    const capturedList = MONSTERS.filter((m) => Boolean(save.captured[m.id])).sort((a, b) => {
+      const aEvo = save.captured[a.id]?.evolved ? 2 : 0;
+      const bEvo = save.captured[b.id]?.evolved ? 2 : 0;
+      const aRare = a.rarity === 'legendary' ? 2 : a.rarity === 'rare' ? 1 : 0;
+      const bRare = b.rarity === 'legendary' ? 2 : b.rarity === 'rare' ? 1 : 0;
+      return bEvo + bRare - (aEvo + aRare);
+    });
+    if (capturedList.length >= 3) {
+      return capturedList.slice(0, 6);
+    }
+    const signatureIndices = [2, 11, 20, 29, 38, 47];
+    const defaults = signatureIndices.map((idx) => MONSTERS[idx]).filter(Boolean);
+    return capturedList.length > 0
+      ? [
+          ...capturedList,
+          ...defaults.filter((m) => !capturedList.some((c) => c.id === m.id)),
+        ].slice(0, 6)
+      : defaults;
+  }, [save.captured]);
+
+  useEffect(() => {
+    if (showcaseRoster.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setShowcaseIndex((i) => (i + 1) % showcaseRoster.length);
+    }, 4600);
+    return () => window.clearInterval(timer);
+  }, [showcaseRoster.length]);
+
+  const rosterLen = Math.max(1, showcaseRoster.length);
+  const activeHeroIdx = showcaseIndex % rosterLen;
+  const prevHeroIdx = (activeHeroIdx - 1 + rosterLen) % rosterLen;
+  const nextHeroIdx = (activeHeroIdx + 1) % rosterLen;
+
+  const heroMonster = showcaseRoster[activeHeroIdx] ?? MONSTERS[11];
+  const prevMonster = rosterLen > 1 ? showcaseRoster[prevHeroIdx] : null;
+  const nextMonster = rosterLen > 2 ? showcaseRoster[nextHeroIdx] : null;
+  const heroCapturedRec = save.captured[heroMonster.id];
+  const heroIsEvolved = Boolean(heroCapturedRec?.evolved);
+  const heroElMeta = ELEMENT_META[heroMonster.element];
 
   const activePool = useMemo(
     () => filterQuestionsBySelection(save.questionBank, save.activeSelection),
@@ -203,9 +235,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="grid flex-1 grid-cols-12 items-center gap-8 min-h-0 py-3">
             {/* Left Column */}
             <div className="col-span-7 flex h-full flex-col justify-between pr-4 py-1">
-              {/* Center Branding + Game Title / Artwork Logo */}
-              <div className="relative pt-0.5 space-y-2">
-                <div className="flex items-center gap-3.5">
+              {/* Center Branding Header */}
+              <div className="relative pt-0.5 shrink-0">
+                <div className="flex items-center gap-4">
                   <div className="flex h-16 w-16 xl:h-20 xl:w-20 shrink-0 items-center justify-center rounded-full bg-white/95 p-1 ring-2 ring-amber-300/85 shadow-[0_6px_26px_rgba(251,191,36,0.38)]">
                     <img
                       src="/assets/aistudio/logo1_cf444ae0.png"
@@ -214,79 +246,133 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-display text-lg xl:text-2xl font-black tracking-wider bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400 bg-clip-text text-transparent drop-shadow-[0_2px_14px_rgba(251,191,36,0.35)] leading-tight">
+                    <div className="font-display text-xl xl:text-3xl font-black tracking-wider bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400 bg-clip-text text-transparent drop-shadow-[0_2px_14px_rgba(251,191,36,0.35)] leading-tight">
                       MR. SON ENGLISH CENTER
                     </div>
-                    <p className="mt-1 font-display text-sm xl:text-base font-extrabold tracking-[0.14em] text-sky-300 uppercase">
+                    <p className="mt-1 font-display text-base xl:text-xl font-extrabold tracking-[0.14em] text-sky-300 uppercase drop-shadow-[0_2px_12px_rgba(56,189,248,0.4)]">
                       TINH LINH ĐẠI CHIẾN: QUIZ CATCHER
                     </p>
                   </div>
                 </div>
-
-                {logoStatus === 'ready' && activeLogoSrc ? (
-                  <div className="pt-0.5">
-                    <img
-                      src={activeLogoSrc}
-                      alt="Tinh Linh Đại Chiến: Quiz Catcher"
-                      referrerPolicy="no-referrer"
-                      decoding="async"
-                      onError={handleLogoError}
-                      className="h-24 xl:h-32 w-auto max-w-full object-contain drop-shadow-[0_8px_28px_rgba(56,189,248,0.5)]"
-                    />
-                  </div>
-                ) : logoStatus === 'loading' ? (
-                  <div
-                    className="pt-0.5 h-24 xl:h-32 flex items-center"
-                    aria-label="Đang nạp logo trò chơi"
-                  >
-                    <div className="h-14 w-64 xl:w-80 rounded-2xl bg-gradient-to-r from-sky-500/15 via-cyan-300/25 to-amber-400/15 border border-sky-400/25 animate-pulse" />
-                  </div>
-                ) : (
-                  <div className="pt-0.5">
-                    <h1
-                      className="font-display font-black leading-[1.04] tracking-tight text-white drop-shadow-[0_6px_30px_rgba(56,189,248,0.45)]"
-                      style={{ fontSize: 'clamp(2.1rem, 4.1vw, 3.8rem)', textWrap: 'balance' }}
-                    >
-                      TINH LINH
-                      <span className="block bg-gradient-to-r from-sky-300 via-cyan-200 to-amber-300 bg-clip-text text-transparent">
-                        ĐẠI CHIẾN
-                      </span>
-                    </h1>
-                    <div className="mt-1 flex items-center gap-3">
-                      <span className="h-[2px] w-14 bg-gradient-to-r from-sky-400 to-transparent" />
-                      <span className="font-display text-sm xl:text-base font-extrabold tracking-[0.22em] text-amber-300">
-                        QUIZ CATCHER
-                      </span>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* Mascot Showcase */}
-              <div className="relative flex items-center gap-5">
-                <div
-                  className="animate-float-idle shrink-0"
-                  style={{
-                    transform: `translate(${parallax.x * 10}px, ${parallax.y * 8}px)`,
-                  }}
-                >
-                  <MonsterArtwork
-                    monster={heroMonster}
-                    evolved={Boolean(save.captured[heroMonster.id]?.evolved)}
-                    className="h-32 w-32 xl:h-44 xl:w-44"
-                  />
+              {/* Grand Living Monster Trio Showcase */}
+              <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center py-2">
+                <div className="relative flex w-full items-end justify-center gap-3 xl:gap-6">
+                  {/* Left Companion Spirit */}
+                  {prevMonster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('hover');
+                        setShowcaseIndex(prevHeroIdx);
+                      }}
+                      title={`Xem ${prevMonster.name}`}
+                      className="group relative shrink-0 cursor-pointer pb-4 opacity-85 hover:opacity-100 transition-all duration-300 focus-visible:outline-none"
+                    >
+                      <div
+                        className="animate-float-idle transition-transform duration-300 group-hover:scale-110"
+                        style={{
+                          animationDelay: '0.6s',
+                          transform: `translate(${parallax.x * 6}px, ${parallax.y * 5}px)`,
+                        }}
+                      >
+                        <MonsterArtwork
+                          monster={prevMonster}
+                          evolved={Boolean(save.captured[prevMonster.id]?.evolved)}
+                          showAura
+                          className="h-32 w-32 xl:h-44 xl:w-44 2xl:h-48 2xl:w-48"
+                        />
+                      </div>
+                    </button>
+                  )}
+
+                  {/* Center Hero Spirit (Large Centerpiece) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playSfx('hover');
+                      setShowcaseIndex((i) => (i + 1) % rosterLen);
+                    }}
+                    title="Bấm để chuyển Tinh Linh trưng bày"
+                    className="group relative z-10 shrink-0 cursor-pointer text-center focus-visible:outline-none"
+                  >
+                    <div
+                      key={heroMonster.id}
+                      className="animate-float-idle transition-transform duration-300 group-hover:scale-105"
+                      style={{
+                        transform: `translate(${parallax.x * 12}px, ${parallax.y * 9}px)`,
+                      }}
+                    >
+                      <MonsterArtwork
+                        monster={heroMonster}
+                        evolved={heroIsEvolved}
+                        showAura
+                        className="h-56 w-56 xl:h-72 xl:w-72 2xl:h-80 2xl:w-80"
+                      />
+                    </div>
+                  </button>
+
+                  {/* Right Companion Spirit */}
+                  {nextMonster && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('hover');
+                        setShowcaseIndex(nextHeroIdx);
+                      }}
+                      title={`Xem ${nextMonster.name}`}
+                      className="group relative shrink-0 cursor-pointer pb-4 opacity-85 hover:opacity-100 transition-all duration-300 focus-visible:outline-none"
+                    >
+                      <div
+                        className="animate-float-idle transition-transform duration-300 group-hover:scale-110"
+                        style={{
+                          animationDelay: '1.2s',
+                          transform: `translate(${parallax.x * 6}px, ${parallax.y * 5}px)`,
+                        }}
+                      >
+                        <MonsterArtwork
+                          monster={nextMonster}
+                          evolved={Boolean(save.captured[nextMonster.id]?.evolved)}
+                          showAura
+                          className="h-32 w-32 xl:h-44 xl:w-44 2xl:h-48 2xl:w-48"
+                        />
+                      </div>
+                    </button>
+                  )}
                 </div>
-                <div className="max-w-md space-y-2">
-                  <p className="text-sm xl:text-base leading-relaxed text-slate-200">
-                    Chọn <strong>Lớp học & Bài kiểm tra</strong> bất kỳ để săn Tinh Linh qua 4 vùng đất Anime với đầy đủ dạng đề <em>Trắc nghiệm, Viết lại câu, Tìm lỗi sai, Word Form</em> và phát âm giọng Anh-Anh tự nhiên.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                    <span>[1–4 / A–D]: Đáp án</span>
-                    <span aria-hidden="true">·</span>
-                    <span>[R]: Đọc phát âm</span>
-                    <span aria-hidden="true">·</span>
-                    <span>[F]: Toàn màn hình</span>
+
+                {/* Clean Spirit Caption & Interactive Switcher Dots */}
+                <div className="mt-1.5 flex flex-col items-center gap-1.5">
+                  <div className="flex items-center justify-center gap-2 text-sm xl:text-base font-extrabold [text-shadow:0_2px_8px_rgba(2,6,23,0.95)]">
+                    <span className="font-display tracking-wide" style={{ color: heroElMeta.color }}>
+                      {heroIsEvolved ? heroMonster.evolvedName : heroMonster.name}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-500">·</span>
+                    <span className="text-slate-200">
+                      {heroIsEvolved ? 'Tiến hóa Bậc 2' : heroCapturedRec ? 'Đã thu phục' : heroElMeta.label}
+                    </span>
                   </div>
+                  {rosterLen > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      {showcaseRoster.map((m, idx) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            audioEngine.playSfx('hover');
+                            setShowcaseIndex(idx);
+                          }}
+                          aria-label={`Hiển thị ${m.name}`}
+                          className={`h-2 rounded-full transition-all cursor-pointer ${
+                            idx === activeHeroIdx
+                              ? 'w-6 bg-amber-300 shadow-[0_0_10px_rgba(250,204,21,0.8)]'
+                              : 'w-2 bg-slate-500/70 hover:bg-slate-300'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -392,56 +478,144 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </div>
 
-            {/* Right Column: Angled JRPG Vertical Menu */}
+            {/* Right Column: Hierarchical Game Menu (2 Primary Play CTAs + Featured World Map + 2x2 Utility Grid) */}
             <nav
               aria-label="Menu chính"
-              className="col-span-5 flex flex-col justify-center gap-2 pl-2"
+              className="col-span-5 flex flex-col justify-center gap-2.5 pl-2"
             >
-              {TITLE_MENU_ITEMS.map((item, idx) => {
+              {/* Tier 1: Primary Play Hero Cards (Solo & Party 2-Team) */}
+              <div className="flex flex-col gap-2.5">
+                {TITLE_MENU_ITEMS.slice(0, 2).map((item, idx) => {
+                  const Icon = item.icon;
+                  const isFocused = focusedIndex === idx;
+                  const isParty = item.id === 'party';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => {
+                        if (focusedIndex !== idx) {
+                          onFocusChange(idx);
+                          audioEngine.playSfx('hover');
+                        }
+                      }}
+                      onClick={() => triggerMenuItem(item.id)}
+                      style={{ '--cta-ledge': isParty ? '#b45309' : '#0369a1' } as React.CSSProperties}
+                      className={`btn-3d-cta clip-angled-sm group relative flex items-center justify-between gap-4 px-5 py-3.5 xl:py-4 text-left transition-all duration-150 cursor-pointer border-2 ${
+                        isParty
+                          ? 'bg-gradient-to-r from-amber-500/95 via-orange-500/95 to-amber-400/95 border-amber-200/90 text-slate-950'
+                          : 'bg-gradient-to-r from-sky-500/95 via-cyan-400/95 to-sky-400/95 border-sky-200/90 text-slate-950'
+                      } ${isFocused ? 'tv-focus-active translate-x-1' : ''}`}
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="flex h-11 w-11 xl:h-12 xl:w-12 shrink-0 items-center justify-center rounded-xl bg-slate-950/18 text-slate-950 shadow-inner">
+                          <Icon className="h-6 w-6" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-display text-lg xl:text-xl font-black tracking-tight truncate">
+                            {item.label}
+                          </div>
+                          <div className="text-xs xl:text-sm font-bold text-slate-950/80 truncate">
+                            {item.sub}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-display text-sm font-black shrink-0 bg-slate-950/15 px-2.5 py-1 rounded-md">
+                        {isFocused ? '▶ VÀO' : `0${idx + 1}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Tier 2: Featured Wide World Map & Stage Progression Card */}
+              {(() => {
+                const item = TITLE_MENU_ITEMS[2];
                 const Icon = item.icon;
-                const isFocused = focusedIndex === idx;
+                const isFocused = focusedIndex === 2;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onMouseEnter={() => {
-                      if (focusedIndex !== idx) {
-                        onFocusChange(idx);
+                      if (focusedIndex !== 2) {
+                        onFocusChange(2);
                         audioEngine.playSfx('hover');
                       }
                     }}
                     onClick={() => triggerMenuItem(item.id)}
-                    className={`clip-angled-sm group relative flex items-center justify-between gap-4 px-5 py-2.5 xl:py-3 text-left transition-all duration-150 cursor-pointer border ${
+                    className={`clip-angled-sm group relative flex items-center justify-between gap-4 px-5 py-3 xl:py-3.5 text-left transition-all duration-150 cursor-pointer border-2 ${
                       isFocused
-                        ? 'tv-focus-active bg-slate-800/95 border-sky-300 text-white translate-x-1'
-                        : 'bg-slate-900/78 border-slate-700/60 text-slate-200 hover:bg-slate-800/90 hover:border-sky-400/60'
+                        ? 'tv-focus-active bg-emerald-950/90 border-emerald-300 text-white translate-x-1'
+                        : 'bg-slate-900/86 border-emerald-500/45 text-slate-100 hover:bg-emerald-950/75 hover:border-emerald-300'
                     }`}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div
-                        className={`flex h-9 w-9 xl:h-10 xl:w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${item.accent} text-slate-950 shadow-md`}
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${item.accent} text-slate-950 shadow-md`}
                       >
                         <Icon className="h-5 w-5" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-base xl:text-lg font-bold tracking-tight truncate">
+                        <div className="font-display text-base xl:text-lg font-extrabold tracking-tight truncate">
                           {item.label}
                         </div>
-                        <div className="text-xs xl:text-sm text-slate-400 truncate">
+                        <div className="text-xs xl:text-sm text-emerald-200/80 truncate">
                           {item.sub}
                         </div>
                       </div>
                     </div>
                     <span
-                      className={`font-display text-xs font-bold shrink-0 transition-transform duration-150 ${
-                        isFocused ? 'text-sky-300 translate-x-0.5' : 'text-slate-500'
+                      className={`font-display text-xs font-black shrink-0 ${
+                        isFocused ? 'text-emerald-300' : 'text-slate-400'
                       }`}
                     >
-                      {isFocused ? '▶' : `0${idx + 1}`}
+                      {isFocused ? '▶' : '03'}
                     </span>
                   </button>
                 );
-              })}
+              })()}
+
+              {/* Tier 3: Compact 2x2 Utility Grid (Dex, Shop, Question Manager, Settings) */}
+              <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                {TITLE_MENU_ITEMS.slice(3).map((item, offset) => {
+                  const idx = offset + 3;
+                  const Icon = item.icon;
+                  const isFocused = focusedIndex === idx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => {
+                        if (focusedIndex !== idx) {
+                          onFocusChange(idx);
+                          audioEngine.playSfx('hover');
+                        }
+                      }}
+                      onClick={() => triggerMenuItem(item.id)}
+                      className={`clip-angled-sm group relative flex items-center gap-3 px-3.5 py-2.5 xl:py-3 text-left transition-all duration-150 cursor-pointer border ${
+                        isFocused
+                          ? 'tv-focus-active bg-slate-800/95 border-sky-300 text-white'
+                          : 'bg-slate-900/82 border-slate-700/70 text-slate-200 hover:bg-slate-800/92 hover:border-sky-400/60'
+                      }`}
+                    >
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${item.accent} text-slate-950 shadow-sm`}
+                      >
+                        <Icon className="h-4 w-4 xl:h-5 xl:w-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm xl:text-base font-bold tracking-tight truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] xl:text-xs text-slate-400 truncate">
+                          {item.sub}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </nav>
           </div>
 

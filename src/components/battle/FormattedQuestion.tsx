@@ -8,28 +8,56 @@ export interface SmartFontSizes {
 
 /**
  * Bảng tính cỡ chữ chuẩn Tivi lớp học 16:9 (1920x1080 & Laptop) — 100% chống cắt chữ:
- * - Câu hỏi chuẩn: clamp(22px, 1.8vw, 32px), line-height: 1.45
- * - Đáp án chuẩn: clamp(20px, 1.5vw, 27px), đậm vừa
- * - Tự động co dịu cho câu hỏi siêu dài (> 125 ký tự) hoặc đáp án > 65 ký tự để giữ trọn vẹn không cuộn thừa
+ * - Tự động phóng to hơn cho câu ngắn để học sinh ngồi cuối lớp đọc rõ từ xa.
+ * - Tự động co dịu cho câu hỏi siêu dài (> 125 ký tự) hoặc đáp án > 65 ký tự để giữ trọn vẹn không cuộn thừa.
+ * - Hỗ trợ chế độ Cỡ Chữ Phòng Học Lớn (largeTvFont) tăng thêm ~20% kích thước hiển thị.
  */
 export function getSmartFontSizes(
   questionText: string,
-  maxOptionLen: number
+  maxOptionLen: number,
+  largeTvFont = false
 ): SmartFontSizes {
   const qLen = questionText.trim().length;
+
+  if (largeTvFont) {
+    const questionClass =
+      qLen < 55
+        ? 'text-[clamp(27px,2.35vw,40px)] leading-[1.35]'
+        : qLen < 95
+          ? 'text-[clamp(24px,2.05vw,35px)] leading-[1.38]'
+          : qLen <= 150
+            ? 'text-[clamp(21px,1.75vw,29px)] leading-[1.38]'
+            : 'text-[clamp(19px,1.5vw,25px)] leading-[1.35]';
+
+    const optionClass =
+      maxOptionLen < 28
+        ? 'text-[clamp(23px,1.85vw,32px)] leading-[1.25]'
+        : maxOptionLen < 50
+          ? 'text-[clamp(21px,1.65vw,28px)] leading-[1.28]'
+          : maxOptionLen <= 80
+            ? 'text-[clamp(19px,1.45vw,24px)] leading-[1.28]'
+            : 'text-[clamp(17px,1.28vw,21px)] leading-[1.3]';
+
+    return { questionClass, optionClass };
+  }
+
   const questionClass =
-    qLen < 85
-      ? 'text-[clamp(22px,1.8vw,32px)] leading-[1.45]'
-      : qLen <= 145
-        ? 'text-[clamp(19px,1.5vw,26px)] leading-[1.42]'
-        : 'text-[clamp(17px,1.3vw,22px)] leading-[1.38]';
+    qLen < 55
+      ? 'text-[clamp(24px,2.05vw,35px)] leading-[1.4]'
+      : qLen < 95
+        ? 'text-[clamp(22px,1.8vw,31px)] leading-[1.44]'
+        : qLen <= 150
+          ? 'text-[clamp(19px,1.5vw,26px)] leading-[1.42]'
+          : 'text-[clamp(17px,1.3vw,22px)] leading-[1.38]';
 
   const optionClass =
-    maxOptionLen < 42
-      ? 'text-[clamp(20px,1.5vw,27px)] leading-[1.3]'
-      : maxOptionLen <= 75
-        ? 'text-[clamp(18px,1.35vw,23px)] leading-[1.3]'
-        : 'text-[clamp(16px,1.18vw,20px)] leading-[1.32]';
+    maxOptionLen < 28
+      ? 'text-[clamp(21px,1.65vw,29px)] leading-[1.28]'
+      : maxOptionLen < 48
+        ? 'text-[clamp(19px,1.48vw,26px)] leading-[1.3]'
+        : maxOptionLen <= 75
+          ? 'text-[clamp(18px,1.35vw,23px)] leading-[1.3]'
+          : 'text-[clamp(16px,1.18vw,20px)] leading-[1.32]';
 
   return { questionClass, optionClass };
 }

@@ -33,6 +33,7 @@ interface SettingsScreenProps {
   onShowToast?: (type: 'ok' | 'warn', text: string) => void;
   onUpdateTrainerName: (name: string) => void;
   onImportSave: (data: SaveData) => void;
+  onResetClassProgress: () => void;
   onResetAllProgress: () => void;
   onBack: () => void;
   isFullscreen: boolean;
@@ -56,6 +57,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onShowToast,
   onUpdateTrainerName,
   onImportSave,
+  onResetClassProgress,
   onResetAllProgress,
   onBack,
   isFullscreen,
@@ -209,6 +211,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       }`}
                     >
                       {save.teaching.wrongAnswerPenalty ? 'BẬT (-50đ)' : 'TẮT (0đ)'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/75 border border-slate-700/70 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs xl:text-sm font-bold text-white">
+                        Cỡ chữ Phòng Học Lớn (Tivi 16:9 / Cuối lớp)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Tăng kích thước câu hỏi, đáp án A–D và bảng giải thích thêm ~20% cho phòng rộng.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        onUpdateTeaching({
+                          ...save.teaching,
+                          largeTvFont: !save.teaching.largeTvFont,
+                        });
+                      }}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        save.teaching.largeTvFont
+                          ? 'bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                          : 'bg-slate-800 text-slate-300 border border-slate-600'
+                      }`}
+                    >
+                      {save.teaching.largeTvFont ? 'CỠ LỚN (TV)' : 'TIÊU CHUẨN'}
                     </button>
                   </div>
                 </div>
@@ -389,10 +419,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
 
               <div className="text-xs text-slate-400">
-                Phím tắt trận đấu: <strong className="text-slate-200">1–4 / A–D</strong> chọn đáp án ·{' '}
-                <strong className="text-slate-200">R</strong> đọc tiếng Anh ·{' '}
-                <strong className="text-slate-200">Q/W/E</strong> vật phẩm ·{' '}
-                <strong className="text-slate-200">F</strong> toàn màn hình
+                Phím tắt giáo viên: <strong className="text-slate-200">1–4 / A–D</strong> đáp án ·{' '}
+                <strong className="text-slate-200">E</strong> giải thích ·{' '}
+                <strong className="text-slate-200">Space/Enter/PgDn</strong> câu tiếp ·{' '}
+                <strong className="text-slate-200">R</strong> nghe lại ·{' '}
+                <strong className="text-slate-200">B</strong> màn che tập trung
               </div>
             </div>
 
@@ -634,24 +665,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 )}
               </div>
 
-              {/* Safe Inline 2-Step Reset */}
-              <div className="pt-2 border-t border-slate-800">
+              {/* Safe Inline 2-Step Reset: Reset Tiến Độ Lớp Học (keeps TINHLINH_PREFS_V1) */}
+              <div className="pt-2 border-t border-slate-800 space-y-2">
                 {!confirmReset ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.playSfx('click');
-                      setConfirmReset(true);
-                    }}
-                    className="tv-focusable clip-angled-sm flex w-full items-center justify-center gap-2 bg-slate-900/90 hover:bg-rose-950/70 border border-rose-500/40 px-4 py-2.5 text-xs xl:text-sm font-bold text-rose-300 cursor-pointer whitespace-nowrap"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Đặt Lại Toàn Bộ Tiến Trình & Dữ Liệu Mặc Định</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        setConfirmReset(true);
+                      }}
+                      className="tv-focusable clip-angled-sm flex items-center justify-center gap-2 bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/55 px-3 py-2.5 text-xs xl:text-sm font-extrabold text-amber-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-4 w-4 shrink-0" />
+                      <span>Reset Tiến Độ Lớp Học</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playSfx('fail');
+                        onResetAllProgress();
+                        setNotice({ type: 'ok', text: 'Đã khôi phục toàn bộ hệ thống về mặc định.' });
+                      }}
+                      className="tv-focusable clip-angled-sm flex items-center justify-center gap-2 bg-slate-900/90 hover:bg-rose-950/70 border border-rose-500/40 px-3 py-2.5 text-xs font-bold text-rose-300 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                      <span>Khôi phục gốc toàn bộ</span>
+                    </button>
+                  </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-3 rounded-xl bg-rose-950/70 border border-rose-400/70 p-2.5">
-                    <span className="text-xs xl:text-sm font-bold text-rose-200">
-                      Xác nhận xóa Bộ sưu tập, Vàng và các lớp đã thêm?
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-amber-950/70 border border-amber-400/70 p-2.5">
+                    <span className="text-xs font-bold text-amber-100">
+                      Xóa tiến độ chặng &amp; Tinh Linh đã bắt? (Giữ nguyên âm lượng, tốc độ &amp; kho đề!)
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -664,14 +709,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          audioEngine.playSfx('fail');
-                          onResetAllProgress();
+                          audioEngine.playSfx('click');
+                          onResetClassProgress();
                           setConfirmReset(false);
-                          setNotice({ type: 'ok', text: 'Đã đặt lại toàn bộ dữ liệu về mặc định.' });
+                          setNotice({
+                            type: 'ok',
+                            text: 'Đã Reset Tiến Độ Lớp Học (giữ nguyên 100% cài đặt âm lượng, tốc độ & cấu hình đội)!',
+                          });
                         }}
-                        className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-black text-white cursor-pointer"
+                        className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 cursor-pointer"
                       >
-                        Đồng Ý Xóa
+                        Đồng Ý Reset
                       </button>
                     </div>
                   </div>

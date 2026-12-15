@@ -366,6 +366,8 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
         return driveAssetStore.getUiCandidates('itemComboShield', 'icon');
       case 'double_score':
         return driveAssetStore.getUiCandidates('itemDoubleScore', 'icon');
+      case 'evolution_stone':
+        return [];
       case 'stasis_net':
       default:
         return driveAssetStore.getUiCandidates('itemStasisNet', 'icon');
@@ -492,6 +494,30 @@ export const ItemSprite: React.FC<{ itemId: ShopItemId; className?: string }> = 
         >
           ×2
         </text>
+      </svg>
+    );
+  }
+
+  if (itemId === 'evolution_stone') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-label="Đá Tiến Hóa">
+        <defs>
+          <linearGradient id="evoStoneBody" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="45%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#c026d3" />
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="32" r="25" fill="#4a044e" opacity="0.55" />
+        <polygon
+          points="32,5 52,22 45,56 19,56 12,22"
+          fill="url(#evoStoneBody)"
+          stroke="#fef9c3"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+        <polygon points="32,12 44,24 32,48 20,24" fill="#ffffff" opacity="0.35" />
+        <polygon points="32,18 35,28 45,31 35,34 32,44 29,34 19,31 29,28" fill="#ffffff" />
       </svg>
     );
   }

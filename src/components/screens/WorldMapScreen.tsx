@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { ChevronRight, Shield, Sparkles } from 'lucide-react';
+import { ChevronRight, Crown, Shield, Sparkles } from 'lucide-react';
 import { getMonstersByRegion } from '../../data/monsters';
-import { filterQuestionsBySelection } from '../../data/questions';
+import { filterQuestionsBySelection, getSelectionKey } from '../../data/questions';
 import { REGIONS } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
 import {
@@ -11,18 +11,19 @@ import {
 } from '../../services/driveAssetStore';
 import { imagePreloader } from '../../services/imagePreloader';
 import { isRawImageLoaded } from '../../services/transparentSpriteCache';
-import { ActiveTestSelection, ELEMENT_META, RegionId, SaveData } from '../../types/game';
+import { ActiveTestSelection, BattleStageLaunch, ELEMENT_META, RegionId, SaveData } from '../../types/game';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
 import { ActiveTestFilterBar } from '../common/ActiveTestSelector';
 import { UtilityControls } from '../common/UtilityControls';
+import { buildRegionStages, StageSelectModal } from '../world/StageSelectModal';
 
 interface WorldMapScreenProps {
   save: SaveData;
   progressVersion: number;
   focusedRegionIndex: number;
   onFocusRegionChange: (idx: number) => void;
-  onSelectRegion: (regionId: RegionId) => void;
+  onLaunchStage: (launch: BattleStageLaunch) => void;
   onChangeActiveSelection: (next: ActiveTestSelection) => void;
   onToggleQuestionOrder: () => void;
   onResetProgress: () => void;
@@ -324,7 +325,7 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
   progressVersion,
   focusedRegionIndex,
   onFocusRegionChange,
-  onSelectRegion,
+  onLaunchStage,
   onChangeActiveSelection,
   onToggleQuestionOrder,
   onResetProgress,
@@ -333,19 +334,58 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
   onToggleFullscreen,
   onToggleMute,
 }) => {
+  const [stageModalRegionId, setStageModalRegionId] = useState<RegionId | null>(null);
   const activeRegion = REGIONS[focusedRegionIndex] ?? REGIONS[0];
   const activeMonsters = getMonstersByRegion(activeRegion.id);
   const activeCaptured = activeMonsters.filter((m) => Boolean(save.captured[m.id])).length;
 
-  // Preload all 9 monsters + full battle background + Boss Cut-In for the focused region!
   useEffect(() => {
     imagePreloader.preloadRegion(activeRegion.id);
   }, [activeRegion.id]);
 
-  const activePoolCount = useMemo(
-    () => filterQuestionsBySelection(save.questionBank, save.activeSelection).length,
+  useEffect(() => {
+    if (!stageModalRegionId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setStageModalRegionId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [stageModalRegionId]);
+
+  const activePool = useMemo(
+    () => filterQuestionsBySelection(save.questionBank, save.activeSelection),
     [save.questionBank, save.activeSelection]
   );
+  const activePoolCount = activePool.length;
+  const activeTestKey = getSelectionKey(save.activeSelection);
+
+  const regionStageMeta = useMemo(() => {
+    const map: Record<RegionId, { done: number; total: number; bossCleared: boolean }> = {} as Record<
+      RegionId,
+      { done: number; total: number; bossCleared: boolean }
+    >;
+    for (const r of REGIONS) {
+      const stages = buildRegionStages(activePool, r.id, activeTestKey);
+      const done = stages.filter((s) => Boolean(save.stageProgress?.[s.stageKey]?.completed)).length;
+      const bossStage = stages.find((s) => s.isBossStage);
+      const bossCleared = Boolean(bossStage && save.stageProgress?.[bossStage.stageKey]?.completed);
+      map[r.id] = { done, total: stages.length, bossCleared };
+    }
+    return map;
+  }, [activePool, activeTestKey, save.stageProgress]);
+
+  const activeRegionStageInfo = regionStageMeta[activeRegion.id] ?? {
+    done: 0,
+    total: 0,
+    bossCleared: false,
+  };
+
+  const stageModalRegion = stageModalRegionId
+    ? REGIONS.find((r) => r.id === stageModalRegionId) ?? activeRegion
+    : null;
 
   return (
     <div className="h-screen w-screen overflow-hidden">
@@ -391,6 +431,11 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                 const rMonsters = getMonstersByRegion(region.id);
                 const rCaptured = rMonsters.filter((m) => Boolean(save.captured[m.id])).length;
                 const pct = Math.round((rCaptured / Math.max(1, rMonsters.length)) * 100);
+                const stageInfo = regionStageMeta[region.id] ?? {
+                  done: 0,
+                  total: 0,
+                  bossCleared: false,
+                };
 
                 return (
                   <button
@@ -404,22 +449,27 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                     }}
                     onClick={() => {
                       audioEngine.playSfx('click');
-                      onSelectRegion(region.id);
+                      onFocusRegionChange(idx);
+                      setStageModalRegionId(region.id);
                     }}
                     style={{
                       boxShadow: isSelected
-                        ? `0 0 0 2.5px #f8fafc, 0 0 28px ${region.glowRgba}`
-                        : undefined,
-                      borderColor: isSelected ? region.accentColor : undefined,
+                        ? `0 0 0 2.5px #f8fafc, 0 0 32px ${region.glowRgba}`
+                        : `0 6px 20px rgba(2, 6, 23, 0.45)`,
+                      borderColor: isSelected
+                        ? region.accentColor
+                        : stageInfo.bossCleared
+                          ? 'rgba(250, 204, 21, 0.55)'
+                          : undefined,
                     }}
-                    className={`group clip-angled-sm relative flex flex-col text-left transition-all duration-200 cursor-pointer overflow-hidden border min-h-0 ${
+                    className={`group clip-angled-sm relative flex flex-col text-left transition-all duration-200 cursor-pointer overflow-hidden border-2 min-h-0 ${
                       isSelected
-                        ? 'bg-slate-900/95 scale-[1.015] z-10'
+                        ? 'bg-slate-900/95 scale-[1.018] z-10'
                         : 'bg-slate-950/90 hover:bg-slate-900 border-slate-700/70'
                     }`}
                   >
-                    {/* Top 60%: Dedicated Wide Region Thumbnail Artwork with scale(1.06) hover zoom */}
-                    <div className="relative h-[60%] w-full shrink-0 overflow-hidden bg-slate-950">
+                    {/* Top 58%: Dedicated Wide Region Thumbnail Artwork with scale(1.06) hover zoom */}
+                    <div className="relative h-[58%] w-full shrink-0 overflow-hidden bg-slate-950">
                       <RegionCardArtwork
                         bgKey={region.bgKey}
                         regionId={region.id}
@@ -427,41 +477,58 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                         selected={isSelected}
                       />
 
-                      {/* Top Overlay Row: Element Label & Species Count */}
+                      {/* Top Overlay Row: Element Label + Boss Crown / Stage Progress */}
                       <div className="relative z-10 flex items-center justify-between gap-2 px-3 pt-2.5 text-[11px] xl:text-xs font-extrabold">
                         <span
-                          className="rounded-md bg-slate-950/80 px-2 py-0.5 backdrop-blur-sm border border-white/15 whitespace-nowrap"
+                          className="rounded-md bg-slate-950/82 px-2 py-0.5 backdrop-blur-sm border border-white/15 whitespace-nowrap"
                           style={{ color: region.accentColor }}
                         >
                           {region.elementLabel}
                         </span>
-                        <span className="rounded-md bg-slate-950/75 px-2 py-0.5 font-display tabular-nums text-white border border-white/10 whitespace-nowrap">
-                          {rCaptured}/{rMonsters.length}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {stageInfo.bossCleared && (
+                            <span
+                              title="Đã chinh phục Chặng Boss Đại Chiến!"
+                              className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(250,204,21,0.85)]"
+                            >
+                              <Crown className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                          <span className="rounded-md bg-slate-950/80 px-2 py-0.5 font-display tabular-nums text-white border border-white/15 whitespace-nowrap">
+                            Chặng {stageInfo.done}/{stageInfo.total}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Bottom 40%: Clean Region Title, Subtitle & Progress Bar */}
-                    <div className="flex flex-1 flex-col justify-between px-3.5 py-2.5 bg-slate-950/92 min-h-0">
+                    {/* Bottom 42%: Clean Region Title, Subtitle & Dual Progress Indicator */}
+                    <div className="flex flex-1 flex-col justify-between px-3.5 py-2 bg-slate-950/94 min-h-0">
                       <div className="min-w-0">
-                        <h2 className="font-display text-base xl:text-lg font-extrabold text-white leading-tight truncate">
-                          {region.name}
-                        </h2>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <h2 className="font-display text-base xl:text-lg font-extrabold text-white leading-tight truncate">
+                            {region.name}
+                          </h2>
+                          {stageInfo.bossCleared && (
+                            <span className="text-[10px] font-black uppercase tracking-wide text-amber-300 shrink-0">
+                              Hoàn tất Boss
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] xl:text-xs text-slate-300 truncate mt-0.5">
                           {region.subtitle}
                         </p>
                       </div>
 
                       <div className="space-y-1 pt-1">
-                        <div className="flex items-center justify-between text-[11px] xl:text-xs">
+                        <div className="flex items-center justify-between text-[11px] xl:text-xs tabular-nums">
                           <span className="text-slate-400">
-                            Đã bắt:{' '}
-                            <strong className="tabular-nums text-white">
+                            Tinh Linh:{' '}
+                            <strong className="text-white">
                               {rCaptured}/{rMonsters.length}
                             </strong>
                           </span>
                           <span
-                            className="font-display font-bold tabular-nums"
+                            className="font-display font-bold"
                             style={{ color: elMeta.color }}
                           >
                             {pct}%
@@ -516,6 +583,17 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                     <p className="text-[11px] xl:text-xs leading-relaxed text-slate-100/90 line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                       {activeRegion.description}
                     </p>
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px] font-bold">
+                      <span className="text-emerald-300 tabular-nums">
+                        Tiến độ chặng: {activeRegionStageInfo.done}/{activeRegionStageInfo.total} chặng xong
+                      </span>
+                      {activeRegionStageInfo.bossCleared && (
+                        <span className="inline-flex items-center gap-1 text-amber-300">
+                          <Crown className="h-3.5 w-3.5" />
+                          <span>Đã hạ Boss</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -575,12 +653,12 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                   type="button"
                   onClick={() => {
                     audioEngine.playSfx('click');
-                    onSelectRegion(activeRegion.id);
+                    setStageModalRegionId(activeRegion.id);
                   }}
                   style={{ backgroundColor: activeRegion.accentColor }}
                   className="tv-focusable clip-angled-sm flex w-full items-center justify-center gap-2 px-5 py-2.5 xl:py-3 text-base xl:text-lg font-extrabold text-slate-950 transition-transform duration-150 hover:brightness-110 active:scale-[0.99] whitespace-nowrap cursor-pointer"
                 >
-                  <span>Vào Săn Tinh Linh</span>
+                  <span>Chọn Chặng &amp; Vào Trận</span>
                   <ChevronRight className="h-5 w-5" />
                   <span className="font-display text-xs xl:text-sm opacity-75">[Enter]</span>
                 </button>
@@ -588,6 +666,19 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {stageModalRegion && (
+          <StageSelectModal
+            region={stageModalRegion}
+            save={save}
+            activePool={activePool}
+            onLaunchStage={(launch) => {
+              setStageModalRegionId(null);
+              onLaunchStage(launch);
+            }}
+            onClose={() => setStageModalRegionId(null)}
+          />
+        )}
       </StageBackdrop>
     </div>
   );
