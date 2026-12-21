@@ -7,59 +7,162 @@ export interface SmartFontSizes {
 }
 
 /**
- * Bảng tính cỡ chữ chuẩn Tivi lớp học 16:9 (1920x1080 & Laptop) — 100% chống cắt chữ:
- * - Tự động phóng to hơn cho câu ngắn để học sinh ngồi cuối lớp đọc rõ từ xa.
- * - Tự động co dịu cho câu hỏi siêu dài (> 125 ký tự) hoặc đáp án > 65 ký tự để giữ trọn vẹn không cuộn thừa.
- * - Hỗ trợ chế độ Cỡ Chữ Phòng Học Lớn (largeTvFont) tăng thêm ~20% kích thước hiển thị.
+ * Loại bỏ các thẻ định dạng cho phép (`<u>`, `<b>`) để tính độ dài văn bản,
+ * trích từ khóa ngữ pháp và đưa vào bộ đọc giọng nói TTS không bị đọc nhầm tên thẻ.
  */
-export function getSmartFontSizes(
-  questionText: string,
-  maxOptionLen: number,
-  largeTvFont = false
-): SmartFontSizes {
-  const qLen = questionText.trim().length;
+export function stripRichTags(text: string): string {
+  if (!text) return '';
+  return text.replace(/<\/?(?:u|b)\s*>/gi, '');
+}
 
-  if (largeTvFont) {
-    const questionClass =
-      qLen < 55
-        ? 'text-[clamp(27px,2.35vw,40px)] leading-[1.35]'
-        : qLen < 95
-          ? 'text-[clamp(24px,2.05vw,35px)] leading-[1.38]'
-          : qLen <= 150
-            ? 'text-[clamp(21px,1.75vw,29px)] leading-[1.38]'
-            : 'text-[clamp(19px,1.5vw,25px)] leading-[1.35]';
+const SAFE_INLINE_TAG_REGEX = /(<\/?(?:u|b)\s*>)/gi;
 
-    const optionClass =
-      maxOptionLen < 28
-        ? 'text-[clamp(23px,1.85vw,32px)] leading-[1.25]'
-        : maxOptionLen < 50
-          ? 'text-[clamp(21px,1.65vw,28px)] leading-[1.28]'
-          : maxOptionLen <= 80
-            ? 'text-[clamp(19px,1.45vw,24px)] leading-[1.28]'
-            : 'text-[clamp(17px,1.28vw,21px)] leading-[1.3]';
+interface InlineStackFrame {
+  tag: 'root' | 'u' | 'b';
+  children: React.ReactNode[];
+}
 
-    return { questionClass, optionClass };
+/**
+ * Bộ phân tích thẻ inline an toàn 100% bằng React element (KHÔNG dùng dangerouslySetInnerHTML):
+ * - Chỉ hỗ trợ chính xác `<u>...</u>` và `<b>...</b>` (kể cả lồng nhau).
+ * - Mọi thẻ HTML khác (`<script>`, `<img>`, `<a>`, ...) được React tự động escape thành văn bản thường.
+ */
+export function renderSafeInlineMarkup(
+  text: string,
+  options?: {
+    renderLeaf?: (plain: string, keyPrefix: string) => React.ReactNode;
+    uClassName?: string;
+    bClassName?: string;
+    keyPrefix?: string;
+  }
+): React.ReactNode {
+  if (!text) return null;
+  const renderLeaf = options?.renderLeaf ?? ((plain: string) => plain);
+  const uClassName =
+    options?.uClassName ??
+    'underline decoration-amber-300 decoration-[2.5px] underline-offset-[4px]';
+  const bClassName = options?.bClassName ?? 'font-black';
+  const keyPrefix = options?.keyPrefix ?? 'rt';
+
+  // Fast path: không có thẻ <u> hay <b>
+  if (!/<\/?(?:u|b)\s*>/i.test(text)) {
+    return renderLeaf(text, keyPrefix);
   }
 
-  const questionClass =
-    qLen < 55
-      ? 'text-[clamp(24px,2.05vw,35px)] leading-[1.4]'
-      : qLen < 95
-        ? 'text-[clamp(22px,1.8vw,31px)] leading-[1.44]'
-        : qLen <= 150
-          ? 'text-[clamp(19px,1.5vw,26px)] leading-[1.42]'
-          : 'text-[clamp(17px,1.3vw,22px)] leading-[1.38]';
+  const tokens = text.split(SAFE_INLINE_TAG_REGEX);
+  const stack: InlineStackFrame[] = [{ tag: 'root', children: [] }];
+  let nodeSeq = 0;
 
-  const optionClass =
-    maxOptionLen < 28
-      ? 'text-[clamp(21px,1.65vw,29px)] leading-[1.28]'
-      : maxOptionLen < 48
-        ? 'text-[clamp(19px,1.48vw,26px)] leading-[1.3]'
-        : maxOptionLen <= 75
-          ? 'text-[clamp(18px,1.35vw,23px)] leading-[1.3]'
-          : 'text-[clamp(16px,1.18vw,20px)] leading-[1.32]';
+  const pushNode = (node: React.ReactNode) => {
+    stack[stack.length - 1].children.push(node);
+  };
 
-  return { questionClass, optionClass };
+  const wrapFrame = (frame: InlineStackFrame, key: string): React.ReactNode => {
+    if (frame.tag === 'u') {
+      return (
+        <u key={key} className={uClassName}>
+          {frame.children}
+        </u>
+      );
+    }
+    if (frame.tag === 'b') {
+      return (
+        <strong key={key} className={bClassName}>
+          {frame.children}
+        </strong>
+      );
+    }
+    return <React.Fragment key={key}>{frame.children}</React.Fragment>;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) continue;
+
+    const openMatch = token.match(/^<(u|b)\s*>$/i);
+    if (openMatch) {
+      const tag = openMatch[1].toLowerCase() as 'u' | 'b';
+      stack.push({ tag, children: [] });
+      continue;
+    }
+
+    const closeMatch = token.match(/^<\/(u|b)\s*>$/i);
+    if (closeMatch) {
+      const tag = closeMatch[1].toLowerCase() as 'u' | 'b';
+      // Tìm frame mở gần nhất khớp tag để đóng an toàn ngay cả khi thẻ lồng lệch
+      let matchIdx = -1;
+      for (let s = stack.length - 1; s >= 1; s--) {
+        if (stack[s].tag === tag) {
+          matchIdx = s;
+          break;
+        }
+      }
+      if (matchIdx !== -1) {
+        while (stack.length - 1 >= matchIdx) {
+          const popped = stack.pop()!;
+          nodeSeq += 1;
+          pushNode(wrapFrame(popped, `${keyPrefix}_${popped.tag}_${nodeSeq}`));
+        }
+      }
+      continue;
+    }
+
+    nodeSeq += 1;
+    const leaf = renderLeaf(token, `${keyPrefix}_t_${nodeSeq}`);
+    pushNode(<React.Fragment key={`${keyPrefix}_f_${nodeSeq}`}>{leaf}</React.Fragment>);
+  }
+
+  // Đóng nốt các thẻ mở chưa có thẻ đóng để không mất chữ
+  while (stack.length > 1) {
+    const popped = stack.pop()!;
+    nodeSeq += 1;
+    pushNode(wrapFrame(popped, `${keyPrefix}_unclosed_${nodeSeq}`));
+  }
+
+  return <>{stack[0].children}</>;
+}
+
+/**
+ * Hiển thị nội dung đáp án A–D có hỗ trợ an toàn thẻ `<u>...</u>` (câu phát âm / trọng âm) và `<b>...</b>`.
+ */
+export const FormattedOptionText: React.FC<{
+  text: string;
+  className?: string;
+}> = ({ text, className }) => {
+  return (
+    <span className={className}>
+      {renderSafeInlineMarkup(text, {
+        uClassName: 'underline decoration-amber-300 decoration-[2.5px] underline-offset-[4px]',
+        bClassName: 'font-black',
+        keyPrefix: 'opt',
+      })}
+    </span>
+  );
+};
+
+/**
+ * Bảng cỡ chữ đồng nhất chuẩn Tivi lớp học 16:9 (1920x1080 & Laptop):
+ * - Toàn bộ câu hỏi trong mọi phần thi (Ngắn/Dài, Ngữ pháp, Đọc hiểu, Nghe, Viết lại câu...) dùng CÙNG MỘT cỡ chữ thống nhất.
+ * - Toàn bộ đáp án (A/B/C/D & ô ghi đáp án tự luận) dùng CÙNG MỘT cỡ chữ thống nhất.
+ * - Hỗ trợ chế độ Cỡ Chữ Phòng Học Lớn (largeTvFont) tăng đồng đều toàn bộ câu hỏi và đáp án.
+ */
+export function getSmartFontSizes(
+  _questionText: string,
+  _maxOptionLen: number,
+  largeTvFont = false,
+  _readingMode = false
+): SmartFontSizes {
+  if (largeTvFont) {
+    return {
+      questionClass: 'text-[clamp(26px,2.1vw,36px)] leading-[1.36]',
+      optionClass: 'text-[clamp(23px,1.8vw,31px)] leading-[1.28]',
+    };
+  }
+
+  return {
+    questionClass: 'text-[clamp(22px,1.75vw,30px)] leading-[1.38]',
+    optionClass: 'text-[clamp(20px,1.5vw,26px)] leading-[1.3]',
+  };
 }
 
 /**
@@ -69,7 +172,7 @@ const GRAMMAR_SIGNAL_REGEX =
   /\b(look forward to|in spite of|had better|would rather|used to|not only|as soon as|so that|in order to|how long|by the time|last night|last week|last year|last month|next week|next month|next year|at the moment|right now|every day|every week|yesterday|tomorrow|already|recently|lately|never|ever|since|until|unless|although|though|despite|however|therefore|because|whether|suggested|recommend|advised|promised|decided|enjoy|avoid|finish|mind|keep|wish|were|while|when|before|after|neither|either|than|more|most|ago|yet|just|for|if|by|whose|which|whom|where)\b/gi;
 
 export function extractGrammarClues(questionText: string): string[] {
-  const matches = questionText.match(GRAMMAR_SIGNAL_REGEX) ?? [];
+  const matches = stripRichTags(questionText).match(GRAMMAR_SIGNAL_REGEX) ?? [];
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const m of matches) {
@@ -89,11 +192,11 @@ export function buildCompletedCorrectSentence(
   questionText: string,
   correctOption: string
 ): string {
-  const cleanQ = questionText
+  const cleanQ = stripRichTags(questionText)
     .replace(/\(([A-Z][A-Z\s-]{1,24})\)\s*$/, '')
     .replace(/\[[A-D]\]\s*/g, '')
     .trim();
-  const cleanOpt = correctOption.trim();
+  const cleanOpt = stripRichTags(correctOption).trim();
 
   // Sentence transformation (e.g. "A" => "B ______")
   if (cleanQ.includes('=>') || cleanQ.includes('⇒')) {
@@ -127,12 +230,13 @@ interface FormattedQuestionProps {
 
 /**
  * Hiển thị thông minh các dạng đề thi Tiếng Anh Việt Nam trên màn hình lớn 16:9:
- * 1. Tìm lỗi sai: tô sáng [A], [B], [C], [D] + gạch chân cụm từ liền sau.
- * 2. Word Form: tách từ gốc in hoa trong ngoặc (CONSERVE) thành huy hiệu nổi bật.
- * 3. Viết lại câu: tách 2 dòng rõ ràng khi có dấu => hoặc ⇒.
- * 4. Lăng Kính Gợi Ý & Bảng Giải Thích: tự động bôi sáng các từ khóa dấu hiệu ngữ pháp quan trọng
+ * 1. Hỗ trợ an toàn thẻ `<u>...</u>` & `<b>...</b>` (tự động escape mọi thẻ HTML khác).
+ * 2. Tìm lỗi sai: tô sáng [A], [B], [C], [D] + gạch chân cụm từ liền sau.
+ * 3. Word Form: tách từ gốc in hoa trong ngoặc (CONSERVE) thành huy hiệu nổi bật.
+ * 4. Viết lại câu: tách 2 dòng rõ ràng khi có dấu => hoặc ⇒.
+ * 5. Lăng Kính Gợi Ý & Bảng Giải Thích: tự động bôi sáng các từ khóa dấu hiệu ngữ pháp quan trọng
  *    và điền nổi bật đáp án đúng màu xanh ngọc #34D399 khi có `filledAnswer`.
- * 5. Xuống dòng tự nhiên (whitespace-normal break-words), tuyệt đối không cắt chữ.
+ * 6. Xuống dòng tự nhiên (whitespace-normal break-words), tuyệt đối không cắt chữ.
  */
 export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
   text,
@@ -141,6 +245,7 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
   filledAnswer,
 }) => {
   const trimmed = text.trim();
+  const cleanFilledAnswer = filledAnswer ? stripRichTags(filledAnswer) : undefined;
 
   // Detect trailing Word Form root word e.g. "(CONSERVE)"
   const wordFormMatch = trimmed.match(/\(([A-Z][A-Z\s-]{1,24})\)\s*$/);
@@ -183,14 +288,14 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
     const parts = str.split(/(_{2,})/g);
     return parts.map((p, i) => {
       if (/^_{2,}$/.test(p)) {
-        if (filledAnswer && !blankConsumed) {
+        if (cleanFilledAnswer && !blankConsumed) {
           blankConsumed = true;
           return (
             <span
               key={i}
               className="mx-1 inline-block rounded-md border-b-[3px] border-[#34D399] bg-emerald-400/20 px-2.5 py-0.5 font-black text-[#34D399] shadow-[0_0_16px_rgba(52,211,153,0.35)]"
             >
-              {filledAnswer}
+              {cleanFilledAnswer}
             </span>
           );
         }
@@ -207,7 +312,16 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
     });
   };
 
-  const renderRichInline = (segment: string) => {
+  const renderSafeWithBlanks = (segment: string, keyPrefix: string) =>
+    renderSafeInlineMarkup(segment, {
+      renderLeaf: (plain) => renderBlanks(plain),
+      uClassName:
+        'underline decoration-amber-300 decoration-[2.5px] underline-offset-[4px] font-extrabold text-cyan-100',
+      bClassName: 'font-black text-amber-100',
+      keyPrefix,
+    });
+
+  const renderRichInline = (segment: string, segPrefix = 'seg') => {
     const hasErrorMarkers = /\[[A-D]\]/.test(segment);
 
     if (hasErrorMarkers) {
@@ -224,16 +338,24 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
                 {label}
               </span>
               <span className="text-cyan-200 underline decoration-amber-300 decoration-2 underline-offset-4 font-extrabold whitespace-normal break-words">
-                {phrase}
+                {renderSafeInlineMarkup(phrase, {
+                  uClassName: 'underline decoration-amber-300 decoration-2 underline-offset-4',
+                  bClassName: 'font-black text-amber-100',
+                  keyPrefix: `${segPrefix}_m_${idx}`,
+                })}
               </span>
             </span>
           );
         }
-        return <React.Fragment key={idx}>{renderBlanks(part)}</React.Fragment>;
+        return (
+          <React.Fragment key={idx}>
+            {renderSafeWithBlanks(part, `${segPrefix}_p_${idx}`)}
+          </React.Fragment>
+        );
       });
     }
 
-    return renderBlanks(segment);
+    return renderSafeWithBlanks(segment, segPrefix);
   };
 
   if (isTransform && transformParts.length >= 2) {
@@ -243,17 +365,17 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
     return (
       <div className={`font-bold text-white space-y-1.5 whitespace-normal break-words ${sizeClass}`}>
         <div className="text-slate-100 whitespace-normal break-words">
-          {renderRichInline(transformParts[0])}
+          {renderRichInline(transformParts[0], 'tr0')}
         </div>
         <div className="flex items-start gap-2.5 text-sky-200">
           <span className="mt-1 inline-flex shrink-0 items-center justify-center rounded bg-sky-500/25 border border-sky-400/60 px-1.5 py-0.5 text-sky-300">
             <ArrowRight className="h-4 w-4" />
           </span>
           <span className="font-extrabold whitespace-normal break-words min-w-0 flex-1">
-            {renderRichInline(targetSegment)}
-            {filledAnswer && !targetHasBlank && (
+            {renderRichInline(targetSegment, 'tr1')}
+            {cleanFilledAnswer && !targetHasBlank && (
               <span className="ml-2 inline-block rounded-md border-b-[3px] border-[#34D399] bg-emerald-400/20 px-2.5 py-0.5 font-black text-[#34D399]">
-                {filledAnswer}
+                {cleanFilledAnswer}
               </span>
             )}
           </span>
@@ -266,7 +388,9 @@ export const FormattedQuestion: React.FC<FormattedQuestionProps> = ({
     <div
       className={`flex flex-wrap items-center gap-x-3 gap-y-1 font-bold text-white whitespace-normal break-words ${sizeClass}`}
     >
-      <span className="min-w-0 whitespace-normal break-words">{renderRichInline(mainText)}</span>
+      <span className="min-w-0 whitespace-normal break-words">
+        {renderRichInline(mainText, 'main')}
+      </span>
       {wordFormRoot && (
         <span className="font-display inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-400 px-3 py-0.5 text-[0.72em] font-black tracking-wide text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)] shrink-0">
           ({wordFormRoot})

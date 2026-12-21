@@ -11,13 +11,11 @@ import { ShopScreen } from './components/screens/ShopScreen';
 import { TITLE_MENU_ITEMS, TitleScreen } from './components/screens/TitleScreen';
 import { WorldMapScreen } from './components/screens/WorldMapScreen';
 import { buildRegionStages } from './components/world/StageSelectModal';
-import { ASSETS_CONFIG, getTeamMascot } from './config/assetsConfig';
+import { getTeamMascot } from './config/assetsConfig';
 import {
   DEFAULT_ACTIVE_SELECTION,
   filterQuestionsBySelection,
   getSelectionKey,
-  mergeQuestionsSkipDuplicates,
-  parseQuestionsFromCsv,
 } from './data/questions';
 import { REGIONS } from './data/regions';
 import { GameControlAction, useGameControls } from './hooks/useGameControls';
@@ -25,10 +23,16 @@ import { audioEngine } from './services/audioEngine';
 import { driveAssetStore, useDriveAssetsVersion } from './services/driveAssetStore';
 import {
   createInitialDriveStatus,
+  fetchDriveExamById,
+  fetchDriveExamCatalog,
   fetchGoogleDriveAssets,
   fetchGoogleDriveQuestions,
   getStoredDriveSyncUrl,
   mergeDriveQuestionsIntoBank,
+  mergeSingleDriveExamIntoBank,
+  pruneRemovedDriveExamsFromBank,
+  resolveExamClassAndTest,
+  saveCachedDriveMeta,
   saveDriveSyncUrl,
 } from './services/googleDriveSync';
 import { imagePreloader } from './services/imagePreloader';
@@ -46,6 +50,8 @@ import {
   AudioSettings,
   BattleStageLaunch,
   CaptureOrbTier,
+  DriveExamListItem,
+  DriveSyncedFileSummary,
   DriveSyncStatus,
   MissedQuestionRecord,
   Monster,
@@ -89,6 +95,8 @@ export default function App() {
   const [driveStatus, setDriveStatus] = useState<DriveSyncStatus>(() =>
     createInitialDriveStatus(save.questionBank)
   );
+  const driveStatusRef = useRef<DriveSyncStatus>(driveStatus);
+  driveStatusRef.current = driveStatus;
   const [toast, setToast] = useState<AnimeToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -127,7 +135,136 @@ export default function App() {
     };
   }, []);
 
-  // Core Google Drive Folder Sync handler (startup background sync + manual hot-sync)
+  // Tải chi tiết 1 đề thi theo nhu cầu qua ?action=get&id=<encodeURIComponent(exam.id)>
+  const loadDriveExamByCatalogItem = useCallback(
+    async (
+      exam: DriveExamListItem,
+      options?: {
+        activate?: boolean;
+        navigateToMap?: boolean;
+        overrideUrl?: string;
+        silent?: boolean;
+      }
+    ): Promise<boolean> => {
+      const effectiveUrl =
+        options?.overrideUrl || driveStatusRef.current.syncUrl || getStoredDriveSyncUrl();
+      if (!effectiveUrl) {
+        if (!options?.silent) {
+          showAnimeToast('warn', 'Chưa cấu hình đường dẫn Google Apps Script để tải đề.');
+        }
+        return false;
+      }
+
+      setDriveStatus((prev) => ({
+        ...prev,
+        loadingExamId: exam.id,
+        errorMessage: undefined,
+      }));
+
+      const res = await fetchDriveExamById(effectiveUrl, exam);
+      if (!res.ok || res.questions.length === 0) {
+        setDriveStatus((prev) => ({
+          ...prev,
+          loadingExamId: prev.loadingExamId === exam.id ? null : prev.loadingExamId,
+          errorMessage: res.error,
+        }));
+        if (!options?.silent) {
+          audioEngine.playSfx('fail');
+          showAnimeToast(
+            'warn',
+            res.error || `Không thể tải đề "${exam.title || exam.name}" từ Google Drive.`
+          );
+        }
+        return false;
+      }
+
+      const mergedBank = mergeSingleDriveExamIntoBank(
+        saveRef.current.questionBank,
+        exam.id,
+        res.questions
+      );
+      const nextSelection: ActiveTestSelection = options?.activate
+        ? { className: res.className, testName: res.testName }
+        : saveRef.current.activeSelection;
+
+      const nextSave: SaveData = {
+        ...saveRef.current,
+        questionBank: mergedBank,
+        activeSelection: nextSelection,
+      };
+      saveRef.current = nextSave;
+      setSave(nextSave);
+      setProgressVersion((v) => v + 1);
+
+      const totalDriveQuestions = mergedBank.filter((q) => q.source === 'google_drive').length;
+      const prevStatus = driveStatusRef.current;
+      const updatedFiles: DriveSyncedFileSummary[] = prevStatus.files.some(
+        (f) => f.fileId === exam.id
+      )
+        ? prevStatus.files.map((f) =>
+            f.fileId === exam.id
+              ? {
+                  ...f,
+                  ...(res.fileSummary || {}),
+                  fallbackClassName: res.className,
+                  fallbackTestName: res.testName,
+                  questionCount: res.questions.length,
+                  loaded: true,
+                }
+              : f
+          )
+        : res.fileSummary
+          ? [res.fileSummary, ...prevStatus.files]
+          : prevStatus.files;
+
+      const updatedCatalog: DriveExamListItem[] = (prevStatus.catalog || []).map((item) =>
+        item.id === exam.id
+          ? {
+              ...item,
+              format: res.format,
+              meta: {
+                ...(item.meta || {}),
+                className: res.className,
+                testName: res.testName,
+                questionCount: res.questions.length,
+              },
+            }
+          : item
+      );
+
+      saveCachedDriveMeta({
+        folderName: prevStatus.folderName,
+        lastSyncedAt: prevStatus.lastSyncedAt,
+        files: updatedFiles,
+        catalog: updatedCatalog,
+        audioFiles: prevStatus.audioFiles,
+      });
+
+      setDriveStatus((prev) => ({
+        ...prev,
+        files: updatedFiles,
+        catalog: updatedCatalog,
+        loadingExamId: prev.loadingExamId === exam.id ? null : prev.loadingExamId,
+        totalDriveQuestions,
+      }));
+
+      if (!options?.silent) {
+        audioEngine.playSfx('correct');
+        showAnimeToast(
+          'ok',
+          `Đã tải đề "${res.testName}" (${res.format.toUpperCase()} · ${res.questions.length} câu)!`
+        );
+      }
+
+      if (options?.navigateToMap) {
+        setScreen('world_map');
+      }
+      return true;
+    },
+    [showAnimeToast]
+  );
+
+  // Core Google Drive Folder Sync handler (ưu tiên ?action=list mở trang nhanh + tải chi tiết đề đang chọn qua ?action=get)
   const syncGoogleDrive = useCallback(
     async (overrideUrl?: string, isStartup = false) => {
       const effectiveUrl =
@@ -163,98 +300,27 @@ export default function App() {
         dedicatedAssetsUrl && dedicatedAssetsUrl !== effectiveUrl
       );
 
-      const [result, assetsRes] = await Promise.all([
-        fetchGoogleDriveQuestions(effectiveUrl),
+      const [catalogResult, assetsRes] = await Promise.all([
+        fetchDriveExamCatalog(effectiveUrl),
         shouldFetchDedicatedAssets
           ? fetchGoogleDriveAssets(dedicatedAssetsUrl)
           : Promise.resolve(null),
       ]);
 
-      if (result.ok) {
-        setSave((prev) => {
-          const hadDriveBefore = prev.questionBank.some((q) => q.source === 'google_drive');
-          const mergedBank = mergeDriveQuestionsIntoBank(
-            prev.questionBank,
-            result.driveQuestions
-          );
-
-          // Check if current selection still exists in mergedBank
-          const stillExists = mergedBank.some(
-            (q) =>
-              q.className === prev.activeSelection.className &&
-              q.testName === prev.activeSelection.testName
-          );
-
-          let nextSelection = prev.activeSelection;
-          const isStillDefault =
-            prev.activeSelection.className === DEFAULT_ACTIVE_SELECTION.className &&
-            prev.activeSelection.testName === DEFAULT_ACTIVE_SELECTION.testName;
-
-          if (result.driveQuestions.length > 0 && (!stillExists || (!hadDriveBefore && isStillDefault))) {
-            nextSelection = {
-              className: result.driveQuestions[0].className,
-              testName: result.driveQuestions[0].testName,
-            };
-          } else if (!stillExists && mergedBank.length > 0) {
-            nextSelection = {
-              className: mergedBank[0].className,
-              testName: mergedBank[0].testName,
-            };
-          }
-
-          return {
-            ...prev,
-            questionBank: mergedBank,
-            activeSelection: nextSelection,
-          };
-        });
-
-        const assetCountFromSync =
-          assetsRes?.ok ? assetsRes.assets.length : result.driveAssets.length;
-
-        setProgressVersion((v) => v + 1);
-        listeningAudioService.setDriveAudioFiles(result.driveAudioFiles);
-        const syncedAssetCount = driveAssetStore.getStats().total;
-        setDriveStatus({
-          syncUrl: effectiveUrl,
-          syncing: false,
-          status: 'synced',
-          folderName: result.folderName,
-          lastSyncedAt: result.syncedAt,
-          files: result.fileSummaries,
-          audioFiles: result.driveAudioFiles,
-          totalDriveQuestions: result.driveQuestions.length,
-          totalDriveAssets: syncedAssetCount,
-        });
-
-        if (!isStartup) {
-          audioEngine.playSfx('capture_success');
-        }
-        const audioSuffix =
-          result.driveAudioFiles.length > 0
-            ? ` • ${result.driveAudioFiles.length} file nghe`
-            : '';
-        const assetSuffix =
-          assetCountFromSync > 0
-            ? ` • ${assetCountFromSync} ảnh/nhạc`
-            : syncedAssetCount > 0
-              ? ` • ${syncedAssetCount} ảnh/nhạc`
-              : '';
-        showAnimeToast(
-          'ok',
-          `Đã đồng bộ Google Drive (${result.folderName}): ${result.fileSummaries.length} file đề • ${result.driveQuestions.length} câu hỏi${audioSuffix}${assetSuffix}!`
-        );
-      } else {
+      if (!catalogResult.ok) {
         const isNetworkError =
-          !result.error ||
-          result.error.includes('Không thể kết nối tới Google Drive');
+          !catalogResult.error ||
+          catalogResult.error.includes('Không thể kết nối tới Google Drive');
         setDriveStatus((prev) => ({
           ...prev,
           syncUrl: effectiveUrl,
           syncing: false,
-          status: isNetworkError && prev.files.length > 0 ? 'offline' : 'error',
+          status:
+            isNetworkError && (prev.files.length > 0 || (prev.catalog?.length ?? 0) > 0)
+              ? 'offline'
+              : 'error',
           totalDriveAssets: driveAssetStore.getStats().total,
-          errorMessage: result.error,
+          errorMessage: catalogResult.error,
         }));
         if (!isStartup) {
           audioEngine.playSfx('fail');
@@ -263,8 +329,319 @@ export default function App() {
           'warn',
           isNetworkError
             ? 'Đang dùng dữ liệu đề đã lưu offline (Không kết nối được Google Drive).'
-            : `Lỗi Google Drive: ${result.error}`
+            : `Lỗi Google Drive: ${catalogResult.error}`
         );
+        return;
+      }
+
+      // Nhánh tương thích ngược: Apps Script cũ trả trực tiếp `{ ok, files }`
+      if (catalogResult.mode === 'legacy_full') {
+        const legacyQuestions = catalogResult.legacyDriveQuestions || [];
+        setSave((prev) => {
+          const hadDriveBefore = prev.questionBank.some((q) => q.source === 'google_drive');
+          const mergedBank = mergeDriveQuestionsIntoBank(prev.questionBank, legacyQuestions);
+          const stillExists = mergedBank.some(
+            (q) =>
+              q.className === prev.activeSelection.className &&
+              q.testName === prev.activeSelection.testName
+          );
+          let nextSelection = prev.activeSelection;
+          const isStillDefault =
+            prev.activeSelection.className === DEFAULT_ACTIVE_SELECTION.className &&
+            prev.activeSelection.testName === DEFAULT_ACTIVE_SELECTION.testName;
+
+          if (legacyQuestions.length > 0 && (!stillExists || (!hadDriveBefore && isStillDefault))) {
+            nextSelection = {
+              className: legacyQuestions[0].className,
+              testName: legacyQuestions[0].testName,
+            };
+          } else if (!stillExists && mergedBank.length > 0) {
+            nextSelection = {
+              className: mergedBank[0].className,
+              testName: mergedBank[0].testName,
+            };
+          }
+          return { ...prev, questionBank: mergedBank, activeSelection: nextSelection };
+        });
+
+        setProgressVersion((v) => v + 1);
+        listeningAudioService.setDriveAudioFiles(catalogResult.driveAudioFiles);
+        const syncedAssetCount = driveAssetStore.getStats().total;
+        setDriveStatus({
+          syncUrl: effectiveUrl,
+          syncing: false,
+          status: 'synced',
+          folderName: catalogResult.folderName,
+          lastSyncedAt: catalogResult.syncedAt,
+          files: catalogResult.fileSummaries,
+          catalog: catalogResult.catalog,
+          loadingExamId: null,
+          audioFiles: catalogResult.driveAudioFiles,
+          totalDriveQuestions: legacyQuestions.length,
+          totalDriveAssets: syncedAssetCount,
+        });
+        if (!isStartup) audioEngine.playSfx('capture_success');
+        showAnimeToast(
+          'ok',
+          `Đã đồng bộ Google Drive (${catalogResult.folderName}): ${catalogResult.fileSummaries.length} file đề • ${legacyQuestions.length} câu hỏi!`
+        );
+        return;
+      }
+
+      // Nhánh API mới (?action=list): giữ gọn danh mục & tự động tải chi tiết đề đang chọn (hoặc đề đầu tiên) qua ?action=get
+      const validIds = new Set(catalogResult.catalog.map((c) => c.id));
+      let workingBank = pruneRemovedDriveExamsFromBank(saveRef.current.questionBank, validIds);
+      const currentSelection = saveRef.current.activeSelection;
+      const hadDriveBefore = saveRef.current.questionBank.some((q) => q.source === 'google_drive');
+      const isStillDefault =
+        currentSelection.className === DEFAULT_ACTIVE_SELECTION.className &&
+        currentSelection.testName === DEFAULT_ACTIVE_SELECTION.testName;
+
+      const hasSelection = Boolean(currentSelection.className && currentSelection.testName);
+      // Xác định đề cần tải chi tiết ngay để sẵn sàng vào trận (ưu tiên đề đang chọn, nếu trống chọn đề mới nhất catalog[0])
+      let examToPreload: DriveExamListItem | undefined = hasSelection
+        ? catalogResult.catalog.find((item) => {
+            const { className, testName } = resolveExamClassAndTest(item);
+            return (
+              className === currentSelection.className && testName === currentSelection.testName
+            );
+          })
+        : undefined;
+
+      const selectionExistsInBank =
+        hasSelection &&
+        workingBank.some(
+          (q) =>
+            q.className === currentSelection.className &&
+            q.testName === currentSelection.testName
+        );
+
+      if (!examToPreload && catalogResult.catalog.length > 0) {
+        if (!selectionExistsInBank || (!hadDriveBefore && isStillDefault)) {
+          examToPreload = catalogResult.catalog[0];
+        }
+      }
+
+      // Kiểm tra nếu đề mục tiêu chưa có câu hỏi nào trong bộ nhớ (hoặc người dùng bấm đồng bộ thủ công để cập nhật đề đang xem)
+      let preloadedResult: Awaited<ReturnType<typeof fetchDriveExamById>> | null = null;
+      if (examToPreload) {
+        const alreadyInBank = workingBank.some((q) => q.sourceFileId === examToPreload!.id);
+        if (!alreadyInBank || !isStartup) {
+          setDriveStatus((prev) => ({
+            ...prev,
+            catalog: catalogResult.catalog,
+            loadingExamId: examToPreload!.id,
+          }));
+          preloadedResult = await fetchDriveExamById(effectiveUrl, examToPreload);
+          if (preloadedResult.ok && preloadedResult.questions.length > 0) {
+            workingBank = mergeSingleDriveExamIntoBank(
+              workingBank,
+              examToPreload.id,
+              preloadedResult.questions
+            );
+          }
+        }
+      }
+
+      // Tính toán lại activeSelection
+      let nextSelection = currentSelection;
+      if (preloadedResult?.ok && preloadedResult.questions.length > 0) {
+        if (!selectionExistsInBank || (!hadDriveBefore && isStillDefault)) {
+          nextSelection = {
+            className: preloadedResult.className,
+            testName: preloadedResult.testName,
+          };
+        }
+      } else {
+        const stillInWorkingBank = workingBank.some(
+          (q) =>
+            q.className === currentSelection.className &&
+            q.testName === currentSelection.testName
+        );
+        if (!stillInWorkingBank && workingBank.length > 0) {
+          nextSelection = {
+            className: workingBank[0].className,
+            testName: workingBank[0].testName,
+          };
+        }
+      }
+
+      const nextSave: SaveData = {
+        ...saveRef.current,
+        questionBank: workingBank,
+        activeSelection: nextSelection,
+      };
+      saveRef.current = nextSave;
+      setSave(nextSave);
+
+      // Đồng bộ trạng thái đã tải cho từng file trong danh mục
+      const countByFileId = new Map<string, number>();
+      const classByFileId = new Map<string, string>();
+      const testByFileId = new Map<string, string>();
+      for (const q of workingBank) {
+        if (q.source === 'google_drive' && q.sourceFileId) {
+          countByFileId.set(q.sourceFileId, (countByFileId.get(q.sourceFileId) || 0) + 1);
+          if (!classByFileId.has(q.sourceFileId)) classByFileId.set(q.sourceFileId, q.className);
+          if (!testByFileId.has(q.sourceFileId)) testByFileId.set(q.sourceFileId, q.testName);
+        }
+      }
+
+      const updatedCatalog: DriveExamListItem[] = catalogResult.catalog.map((item) => {
+        const loadedCount = countByFileId.get(item.id);
+        if (!loadedCount) return item;
+        return {
+          ...item,
+          meta: {
+            ...(item.meta || {}),
+            className: classByFileId.get(item.id) || item.meta?.className,
+            testName: testByFileId.get(item.id) || item.meta?.testName,
+            questionCount: loadedCount,
+          },
+        };
+      });
+
+      const updatedFiles: DriveSyncedFileSummary[] = catalogResult.fileSummaries.map((f) => {
+        const loadedCount = countByFileId.get(f.fileId);
+        if (!loadedCount) return f;
+        return {
+          ...f,
+          fallbackClassName: classByFileId.get(f.fileId) || f.fallbackClassName,
+          fallbackTestName: testByFileId.get(f.fileId) || f.fallbackTestName,
+          questionCount: loadedCount,
+          loaded: true,
+        };
+      });
+
+      const totalDriveQuestions = workingBank.filter((q) => q.source === 'google_drive').length;
+      const syncedAssetCount = driveAssetStore.getStats().total;
+      const assetCountFromSync =
+        assetsRes?.ok ? assetsRes.assets.length : catalogResult.driveAssets.length;
+
+      saveCachedDriveMeta({
+        folderName: catalogResult.folderName,
+        lastSyncedAt: catalogResult.syncedAt,
+        files: updatedFiles,
+        catalog: updatedCatalog,
+        audioFiles: catalogResult.driveAudioFiles,
+      });
+
+      setProgressVersion((v) => v + 1);
+      listeningAudioService.setDriveAudioFiles(catalogResult.driveAudioFiles);
+      setDriveStatus({
+        syncUrl: effectiveUrl,
+        syncing: false,
+        status: 'synced',
+        folderName: catalogResult.folderName,
+        lastSyncedAt: catalogResult.syncedAt,
+        files: updatedFiles,
+        catalog: updatedCatalog,
+        loadingExamId: null,
+        audioFiles: catalogResult.driveAudioFiles,
+        totalDriveQuestions,
+        totalDriveAssets: syncedAssetCount,
+      });
+
+      if (!isStartup) {
+        audioEngine.playSfx('capture_success');
+      }
+
+      const jsonCount = updatedCatalog.filter((c) => c.format === 'json').length;
+      const csvCount = updatedCatalog.length - jsonCount;
+      const formatHint =
+        jsonCount > 0 && csvCount > 0
+          ? `${jsonCount} JSON · ${csvCount} CSV`
+          : jsonCount > 0
+            ? `${jsonCount} JSON`
+            : `${csvCount} CSV`;
+      const assetSuffix =
+        assetCountFromSync > 0
+          ? ` • ${assetCountFromSync} ảnh/nhạc`
+          : syncedAssetCount > 0
+            ? ` • ${syncedAssetCount} ảnh/nhạc`
+            : '';
+      showAnimeToast(
+        'ok',
+        `Đã quét kho đề Drive (${catalogResult.folderName}): ${updatedCatalog.length} đề (${formatHint})${assetSuffix}!`
+      );
+    },
+    [showAnimeToast]
+  );
+
+  // Tải trọn gói toàn bộ kho đề 1 lần qua ?action=all (bỏ qua mục ok === false) để dùng offline
+  const syncAllDriveExams = useCallback(
+    async (overrideUrl?: string) => {
+      const effectiveUrl =
+        overrideUrl !== undefined
+          ? saveDriveSyncUrl(overrideUrl)
+          : getStoredDriveSyncUrl();
+
+      if (!effectiveUrl) {
+        showAnimeToast('warn', 'Chưa cấu hình đường dẫn Google Apps Script.');
+        return;
+      }
+
+      setDriveStatus((prev) => ({
+        ...prev,
+        syncUrl: effectiveUrl,
+        syncing: true,
+        errorMessage: undefined,
+      }));
+
+      const result = await fetchGoogleDriveQuestions(effectiveUrl);
+      if (result.ok) {
+        setSave((prev) => {
+          const mergedBank = mergeDriveQuestionsIntoBank(
+            prev.questionBank,
+            result.driveQuestions
+          );
+          const stillExists = mergedBank.some(
+            (q) =>
+              q.className === prev.activeSelection.className &&
+              q.testName === prev.activeSelection.testName
+          );
+          const nextSelection =
+            !stillExists && result.driveQuestions.length > 0
+              ? {
+                  className: result.driveQuestions[0].className,
+                  testName: result.driveQuestions[0].testName,
+                }
+              : prev.activeSelection;
+          return {
+            ...prev,
+            questionBank: mergedBank,
+            activeSelection: nextSelection,
+          };
+        });
+
+        setProgressVersion((v) => v + 1);
+        listeningAudioService.setDriveAudioFiles(result.driveAudioFiles);
+        setDriveStatus({
+          syncUrl: effectiveUrl,
+          syncing: false,
+          status: 'synced',
+          folderName: result.folderName,
+          lastSyncedAt: result.syncedAt,
+          files: result.fileSummaries,
+          catalog: result.catalog,
+          loadingExamId: null,
+          audioFiles: result.driveAudioFiles,
+          totalDriveQuestions: result.driveQuestions.length,
+          totalDriveAssets: driveAssetStore.getStats().total,
+        });
+        audioEngine.playSfx('capture_success');
+        showAnimeToast(
+          'ok',
+          `Đã tải toàn bộ ${result.fileSummaries.length} đề (${result.driveQuestions.length} câu) để dùng offline!`
+        );
+      } else {
+        setDriveStatus((prev) => ({
+          ...prev,
+          syncing: false,
+          status: 'error',
+          errorMessage: result.error,
+        }));
+        audioEngine.playSfx('fail');
+        showAnimeToast('warn', `Lỗi tải toàn bộ đề: ${result.error}`);
       }
     },
     [showAnimeToast]
@@ -295,43 +672,6 @@ export default function App() {
   useEffect(() => {
     imagePreloader.preloadCoreUiAndMaps(driveAssetsVersion);
   }, [driveAssetsVersion]);
-
-  // Auto-fetch /assets/data/questions.csv on startup if present (merges safely without erasing user's saved classes)
-  useEffect(() => {
-    let cancelled = false;
-    const loadExternalCsv = async () => {
-      try {
-        const res = await fetch(ASSETS_CONFIG.data.questionsCsv);
-        if (!res.ok) return;
-        const contentType = res.headers.get('content-type') || '';
-        const text = await res.text();
-        if (cancelled) return;
-        // Guard against SPA HTML fallback
-        if (contentType.includes('text/html') || /^\s*<!doctype html/i.test(text)) return;
-
-        const parsed = parseQuestionsFromCsv(text);
-        if (parsed.error || parsed.questions.length === 0) return;
-
-        setSave((prev) => {
-          const { merged, addedCount } = mergeQuestionsSkipDuplicates(
-            prev.questionBank,
-            parsed.questions
-          );
-          if (addedCount === 0) return prev;
-          return {
-            ...prev,
-            questionBank: merged,
-          };
-        });
-      } catch {
-        // Fallback silently to embedded bank
-      }
-    };
-    loadExternalCsv();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Sync save to localStorage & audio engine
   useEffect(() => {
@@ -403,10 +743,34 @@ export default function App() {
     }));
   }, []);
 
-  const handleChangeActiveSelection = useCallback((next: ActiveTestSelection) => {
-    setSave((prev) => ({ ...prev, activeSelection: next }));
-    setProgressVersion((v) => v + 1);
-  }, []);
+  const findCatalogExamForSelection = useCallback(
+    (target: ActiveTestSelection): DriveExamListItem | undefined => {
+      const catalog = driveStatusRef.current.catalog || [];
+      return catalog.find((item) => {
+        const resolved = resolveExamClassAndTest(item);
+        return resolved.className === target.className && resolved.testName === target.testName;
+      });
+    },
+    []
+  );
+
+  const handleChangeActiveSelection = useCallback(
+    (next: ActiveTestSelection) => {
+      setSave((prev) => ({ ...prev, activeSelection: next }));
+      setProgressVersion((v) => v + 1);
+
+      const hasLoadedQuestions = saveRef.current.questionBank.some(
+        (q) => q.className === next.className && q.testName === next.testName
+      );
+      if (!hasLoadedQuestions) {
+        const matchedExam = findCatalogExamForSelection(next);
+        if (matchedExam) {
+          void loadDriveExamByCatalogItem(matchedExam, { activate: true });
+        }
+      }
+    },
+    [findCatalogExamForSelection, loadDriveExamByCatalogItem]
+  );
 
   const handleResetActiveTestProgress = useCallback(() => {
     questionDeck.resetHistory(getSelectionKey(save.activeSelection));
@@ -488,11 +852,27 @@ export default function App() {
     showAnimeToast('ok', 'Đã bắt đầu lại bài kiểm tra từ Câu 1!');
   }, [battleMode, save.activeSelection, showAnimeToast]);
 
-  const handlePlayTestNow = useCallback((next: ActiveTestSelection) => {
-    setSave((prev) => ({ ...prev, activeSelection: next }));
-    setProgressVersion((v) => v + 1);
-    setScreen('world_map');
-  }, []);
+  const handlePlayTestNow = useCallback(
+    (next: ActiveTestSelection) => {
+      const hasLoadedQuestions = saveRef.current.questionBank.some(
+        (q) => q.className === next.className && q.testName === next.testName
+      );
+      if (!hasLoadedQuestions) {
+        const matchedExam = findCatalogExamForSelection(next);
+        if (matchedExam) {
+          void loadDriveExamByCatalogItem(matchedExam, {
+            activate: true,
+            navigateToMap: true,
+          });
+          return;
+        }
+      }
+      setSave((prev) => ({ ...prev, activeSelection: next }));
+      setProgressVersion((v) => v + 1);
+      setScreen('world_map');
+    },
+    [findCatalogExamForSelection, loadDriveExamByCatalogItem]
+  );
 
   const handleQuestionDrawn = useCallback(() => {
     setProgressVersion((v) => v + 1);
@@ -519,40 +899,65 @@ export default function App() {
   );
 
   // Launch a specific Stage / Quick 15 / Full Test / Solo Redemption from WorldMap Stage Select
-  const handleLaunchStage = useCallback((launch: BattleStageLaunch) => {
-    const baseKey = getSelectionKey(saveRef.current.activeSelection);
-    questionDeck.resetHistory(`${baseKey}::${launch.stageId}`);
-    setSave((prev) => ({
-      ...prev,
-      hearts: prev.maxHearts,
-      inventory: {
-        ...prev.inventory,
-        orbs: Math.max(5, prev.inventory.orbs),
-      },
-    }));
-    setBattleMode('solo');
-    setActiveBattleRegion(launch.regionId);
-    setActiveStageLaunch(launch);
-    setPartyMatch(null);
-    setScreen('battle');
-  }, []);
+  const handleLaunchStage = useCallback(
+    (launch: BattleStageLaunch) => {
+      const hasQuestions =
+        (launch.customQuestions && launch.customQuestions.length > 0) ||
+        activeQuestionPool.length > 0;
+      if (!hasQuestions) {
+        audioEngine.playSfx('fail');
+        showAnimeToast(
+          'warn',
+          'Chưa có câu hỏi nào! Hãy chọn đề từ Google Drive hoặc nhập file đề trong Quản Lý Đề.'
+        );
+        return;
+      }
+      const baseKey = getSelectionKey(saveRef.current.activeSelection);
+      questionDeck.resetHistory(`${baseKey}::${launch.stageId}`);
+      setSave((prev) => ({
+        ...prev,
+        hearts: prev.maxHearts,
+        inventory: {
+          ...prev.inventory,
+          orbs: Math.max(5, prev.inventory.orbs),
+        },
+      }));
+      setBattleMode('solo');
+      setActiveBattleRegion(launch.regionId);
+      setActiveStageLaunch(launch);
+      setPartyMatch(null);
+      setScreen('battle');
+    },
+    [activeQuestionPool.length, showAnimeToast]
+  );
 
   // Enter Solo Region directly (e.g., Quick Play from Title Screen opens full region or Stage 1)
-  const enterSoloRegion = useCallback((regionId: RegionId) => {
-    setSave((prev) => ({
-      ...prev,
-      hearts: prev.maxHearts,
-      inventory: {
-        ...prev.inventory,
-        orbs: Math.max(5, prev.inventory.orbs),
-      },
-    }));
-    setBattleMode('solo');
-    setActiveBattleRegion(regionId);
-    setActiveStageLaunch(null);
-    setPartyMatch(null);
-    setScreen('battle');
-  }, []);
+  const enterSoloRegion = useCallback(
+    (regionId: RegionId) => {
+      if (activeQuestionPool.length === 0) {
+        audioEngine.playSfx('fail');
+        showAnimeToast(
+          'warn',
+          'Chưa có đề nào sẵn sàng! Hãy bấm Đổi Đề để tải đề từ Google Drive.'
+        );
+        return;
+      }
+      setSave((prev) => ({
+        ...prev,
+        hearts: prev.maxHearts,
+        inventory: {
+          ...prev.inventory,
+          orbs: Math.max(5, prev.inventory.orbs),
+        },
+      }));
+      setBattleMode('solo');
+      setActiveBattleRegion(regionId);
+      setActiveStageLaunch(null);
+      setPartyMatch(null);
+      setScreen('battle');
+    },
+    [activeQuestionPool.length, showAnimeToast]
+  );
 
   const handleQuickSoloPlay = useCallback(() => {
     enterSoloRegion(REGIONS[mapFocusIndex]?.id ?? 'forest');
@@ -671,61 +1076,72 @@ export default function App() {
   }, [partyMatch, showAnimeToast]);
 
   // Start Party 2-Team Match (saves team config in TINHLINH_PREFS_V1)
-  const handleStartPartyMatch = useCallback((config: PartyConfig) => {
-    setSave((prev) => ({
-      ...prev,
-      partyPrefs: config,
-    }));
-    const mascot1 = getTeamMascot(config.team1MascotId);
-    const mascot2 = getTeamMascot(config.team2MascotId);
-    const initialMatch: PartyMatchState = {
-      config,
-      currentRound: 1,
-      activeTeamIndex: 0,
-      turnMode: 'rotate',
-      missedItems: [],
-      sectionStats: {},
-      isRedemption: false,
-      suddenDeath: false,
-      suddenDeathWinnerId: undefined,
-      tieBreakReason: undefined,
-      teams: [
-        {
-          id: 1,
-          name: config.team1Name,
-          color: mascot1.primaryColor,
-          mascotId: mascot1.id,
-          score: 0,
-          capturedCount: 0,
-          combo: 0,
-          streak: 0,
-          maxStreak: 0,
-          correctCount: 0,
-          totalTurns: 0,
-          capturedMonsters: [],
-        },
-        {
-          id: 2,
-          name: config.team2Name,
-          color: mascot2.primaryColor,
-          mascotId: mascot2.id,
-          score: 0,
-          capturedCount: 0,
-          combo: 0,
-          streak: 0,
-          maxStreak: 0,
-          correctCount: 0,
-          totalTurns: 0,
-          capturedMonsters: [],
-        },
-      ],
-    };
-    setBattleMode('party');
-    setActiveBattleRegion(config.regionMode);
-    setActiveStageLaunch(null);
-    setPartyMatch(initialMatch);
-    setScreen('battle');
-  }, []);
+  const handleStartPartyMatch = useCallback(
+    (config: PartyConfig) => {
+      if (activeQuestionPool.length === 0) {
+        audioEngine.playSfx('fail');
+        showAnimeToast(
+          'warn',
+          'Chưa có câu hỏi nào trong đề đang chọn! Hãy tải đề từ Google Drive trước khi đấu đội.'
+        );
+        return;
+      }
+      setSave((prev) => ({
+        ...prev,
+        partyPrefs: config,
+      }));
+      const mascot1 = getTeamMascot(config.team1MascotId);
+      const mascot2 = getTeamMascot(config.team2MascotId);
+      const initialMatch: PartyMatchState = {
+        config,
+        currentRound: 1,
+        activeTeamIndex: 0,
+        turnMode: 'rotate',
+        missedItems: [],
+        sectionStats: {},
+        isRedemption: false,
+        suddenDeath: false,
+        suddenDeathWinnerId: undefined,
+        tieBreakReason: undefined,
+        teams: [
+          {
+            id: 1,
+            name: config.team1Name,
+            color: mascot1.primaryColor,
+            mascotId: mascot1.id,
+            score: 0,
+            capturedCount: 0,
+            combo: 0,
+            streak: 0,
+            maxStreak: 0,
+            correctCount: 0,
+            totalTurns: 0,
+            capturedMonsters: [],
+          },
+          {
+            id: 2,
+            name: config.team2Name,
+            color: mascot2.primaryColor,
+            mascotId: mascot2.id,
+            score: 0,
+            capturedCount: 0,
+            combo: 0,
+            streak: 0,
+            maxStreak: 0,
+            correctCount: 0,
+            totalTurns: 0,
+            capturedMonsters: [],
+          },
+        ],
+      };
+      setBattleMode('party');
+      setActiveBattleRegion(config.regionMode);
+      setActiveStageLaunch(null);
+      setPartyMatch(initialMatch);
+      setScreen('battle');
+    },
+    [activeQuestionPool.length, showAnimeToast]
+  );
 
   // Sudden Death Tie-Breaker: 1 decisive question — first team to answer right wins immediately!
   const handleStartSuddenDeath = useCallback(() => {
@@ -1106,6 +1522,7 @@ export default function App() {
       return (
         <WorldMapScreen
           save={save}
+          driveStatus={driveStatus}
           progressVersion={progressVersion}
           focusedRegionIndex={mapFocusIndex}
           onFocusRegionChange={setMapFocusIndex}
@@ -1125,6 +1542,7 @@ export default function App() {
       return (
         <PartySetupScreen
           save={save}
+          driveStatus={driveStatus}
           progressVersion={progressVersion}
           onChangeActiveSelection={handleChangeActiveSelection}
           onToggleQuestionOrder={handleToggleQuestionOrder}
@@ -1233,6 +1651,8 @@ export default function App() {
           onUpdateBank={handleUpdateBank}
           onPlayTestNow={handlePlayTestNow}
           onSaveAndSyncDrive={(url) => syncGoogleDrive(url, false)}
+          onLoadDriveExam={(exam) => loadDriveExamByCatalogItem(exam)}
+          onSyncAllDriveExams={(url) => syncAllDriveExams(url)}
           onBack={() => setScreen('title')}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}

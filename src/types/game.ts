@@ -115,6 +115,8 @@ export interface QuestionItem {
   className: string;
   testName: string;
   section: string;
+  skill?: string;      // Kỹ năng câu hỏi trong chuẩn mrson-exam-v1 (reading, listening, grammar, ...)
+  questionType?: string; // Dạng câu hỏi: 'mcq' | 'rewrite' | 'fill_blank' | 'word_form' | 'word_bank' | 'short_answer' | 'written' ...
   difficulty: 1 | 2 | 3;
   question: string;
   optionA: string;
@@ -122,20 +124,45 @@ export interface QuestionItem {
   optionC: string;
   optionD: string;
   correctIndex: 0 | 1 | 2 | 3;
+  acceptedAnswers?: string[]; // Danh sách đáp án mẫu cho câu tự luận / viết lại câu / điền từ
   explanation: string;
+  evidence?: string;   // Dẫn chứng trích từ passage / transcript (hiển thị khi chốt đáp án)
   groupId?: string;    // Cột 13: Mã nhóm gom các câu hỏi chung 1 đoạn văn / 1 bài nghe đi liền nhau
   passage?: string;    // Cột 14: Đoạn văn Đọc hiểu (hỗ trợ \n xuống dòng và highlight chỗ trống (1) ___)
+  wordBank?: string[]; // Ngân hàng từ (Word Bank) đi kèm đoạn văn điền từ của nhóm groupId
   audioUrl?: string;   // Cột 15: Tên file .mp3 trên Google Drive (VD: "u7_track1.mp3"), URL mp3 trực tiếp, hoặc "TTS"
   transcript?: string; // Cột 16: Bản chữ lời thoại Listening (dùng cho nút Hiện Transcript & làm nguồn đọc TTS)
   imageUrl?: string;
   source?: QuestionSource;
   sourceFileId?: string;
+  createdAt?: string;
+}
+
+export interface DriveExamMetaSummary {
+  id?: string;
+  schema?: string;
+  className?: string;
+  testName?: string;
+  title?: string;
+  questionCount?: number;
+  createdAt?: string;
+}
+
+export interface DriveExamListItem {
+  id: string;
+  name: string;
+  title: string;
+  format: 'json' | 'csv';
+  size?: number;
+  updatedAt?: string;
+  meta?: DriveExamMetaSummary;
+  parseWarning?: string;
 }
 
 export interface DriveSyncFile {
   fileId: string;
   fileName: string;
-  sourceType: 'csv' | 'google_sheet';
+  sourceType: 'json' | 'csv' | 'google_sheet';
   fallbackClassName: string;
   fallbackTestName: string;
   lastUpdated: string;
@@ -165,8 +192,10 @@ export interface DriveSyncResponse {
   ok: boolean;
   folderName?: string;
   syncedAt?: string;
+  total?: number;
   fileCount?: number;
   files?: DriveSyncFile[];
+  exams?: unknown[];
   audioCount?: number;
   audioFiles?: DriveAudioFile[];
   assetCount?: number;
@@ -177,11 +206,17 @@ export interface DriveSyncResponse {
 export interface DriveSyncedFileSummary {
   fileId: string;
   fileName: string;
-  sourceType: 'csv' | 'google_sheet';
+  sourceType: 'json' | 'csv' | 'google_sheet';
+  format?: 'json' | 'csv';
+  title?: string;
+  size?: number;
   fallbackClassName: string;
   fallbackTestName: string;
+  createdAt?: string;
   lastUpdated: string;
   questionCount: number;
+  loaded?: boolean;
+  parseWarning?: string;
 }
 
 export interface DriveSyncStatus {
@@ -191,6 +226,8 @@ export interface DriveSyncStatus {
   folderName: string;
   lastSyncedAt: string | null;
   files: DriveSyncedFileSummary[];
+  catalog?: DriveExamListItem[];
+  loadingExamId?: string | null;
   audioFiles: DriveAudioFile[];
   totalDriveQuestions: number;
   totalDriveAssets?: number;

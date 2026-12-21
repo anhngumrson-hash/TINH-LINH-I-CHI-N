@@ -7,7 +7,7 @@ import {
 } from '../../config/assetsConfig';
 import { REGIONS } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
-import { ActiveTestSelection, PartyConfig, RegionId, SaveData } from '../../types/game';
+import { ActiveTestSelection, DriveSyncStatus, PartyConfig, RegionId, SaveData } from '../../types/game';
 import { StageBackdrop } from '../art/StageBackdrop';
 import { TeamMascotArtwork } from '../art/TeamMascotArtwork';
 import { ActiveTestFilterBar } from '../common/ActiveTestSelector';
@@ -15,6 +15,7 @@ import { UtilityControls } from '../common/UtilityControls';
 
 interface PartySetupScreenProps {
   save: SaveData;
+  driveStatus?: DriveSyncStatus;
   progressVersion: number;
   onChangeActiveSelection: (next: ActiveTestSelection) => void;
   onToggleQuestionOrder: () => void;
@@ -30,6 +31,7 @@ const ROUND_OPTIONS: Array<8 | 12 | 16 | 24> = [8, 12, 16, 24];
 
 export const PartySetupScreen: React.FC<PartySetupScreenProps> = ({
   save,
+  driveStatus,
   progressVersion,
   onChangeActiveSelection,
   onToggleQuestionOrder,
@@ -263,6 +265,8 @@ export const PartySetupScreen: React.FC<PartySetupScreenProps> = ({
               selection={save.activeSelection}
               questionOrder={save.teaching.questionOrder}
               progressVersion={progressVersion}
+              driveCatalog={driveStatus?.catalog}
+              loadingExamId={driveStatus?.loadingExamId}
               onChangeSelection={onChangeActiveSelection}
               onToggleQuestionOrder={onToggleQuestionOrder}
               onResetProgress={onResetProgress}

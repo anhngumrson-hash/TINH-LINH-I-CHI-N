@@ -108,6 +108,7 @@ class ListeningAudioService {
   private ttsClockTimer: number | null = null;
 
   private activeTrackKey = '';
+  private activeGroupScopeKey = '';
   private currentAudioUrl = '';
   private currentTranscript = '';
   private currentDialogue: DialogueLine[] = [];
@@ -230,6 +231,8 @@ class ListeningAudioService {
     this.clearHtmlAudio();
     this.clearTtsPlayback();
     this.ttsLineIndex = 0;
+    this.activeTrackKey = '';
+    this.activeGroupScopeKey = '';
     this.emit({
       status: 'idle',
       currentTime: 0,
@@ -240,23 +243,31 @@ class ListeningAudioService {
   }
 
   /**
-   * Chuẩn bị nguồn phát cho câu hỏi hiện tại (không tự động phá trạng thái nếu cùng bài nghe / groupId).
+   * Chuẩn bị nguồn phát cho câu hỏi hiện tại (KHÔNG reset audio đang phát khi chuyển giữa các câu cùng `groupId`).
    */
   public prepareTrack(
     audioUrl: string | undefined,
     transcript: string | undefined,
     teaching: TeachingSettings,
-    muted: boolean
+    muted: boolean,
+    groupScopeKey?: string
   ) {
     this.currentTeaching = teaching;
     this.currentMuted = muted;
 
     const cleanUrl = (audioUrl || '').trim();
     const cleanTranscript = (transcript || '').trim();
+    const cleanGroupScope = (groupScopeKey || '').trim();
     const nextKey = `${cleanUrl}::${cleanTranscript}`;
 
-    if (nextKey === this.activeTrackKey && this.state.status !== 'error') {
-      // Vẫn cùng bài nghe (VD chuyển từ câu 1 sang câu 2 cùng groupId): cập nhật volume/mute thôi
+    const isSameGroup =
+      Boolean(cleanGroupScope) &&
+      cleanGroupScope === this.activeGroupScopeKey &&
+      this.state.status !== 'error';
+    const isSameTrack = nextKey === this.activeTrackKey && this.state.status !== 'error';
+
+    if (isSameGroup || isSameTrack) {
+      // Vẫn cùng bài nghe (VD chuyển từ câu 1 sang câu 2 cùng groupId): giữ nguyên tiến trình audio đang phát!
       if (this.audioEl) {
         this.audioEl.muted = muted;
       }
@@ -265,6 +276,7 @@ class ListeningAudioService {
 
     this.stop();
     this.activeTrackKey = nextKey;
+    this.activeGroupScopeKey = cleanGroupScope;
     this.currentAudioUrl = cleanUrl;
     this.currentTranscript = cleanTranscript;
     this.currentDialogue = parseTranscriptDialogue(cleanTranscript);

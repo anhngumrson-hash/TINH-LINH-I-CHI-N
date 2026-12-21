@@ -1,5 +1,4 @@
 import { getMonstersByRegion, MONSTERS } from '../data/monsters';
-import { DEFAULT_QUESTIONS } from '../data/questions';
 import { Monster, QuestionItem, QuestionOrderMode, Rarity, RegionId } from '../types/game';
 
 export interface DrawnQuestionResult {
@@ -61,7 +60,8 @@ class SmartQuestionDeck {
     activePool: QuestionItem[],
     testKey: string
   ): { completedCount: number; totalCount: number } {
-    const pool = activePool.length > 0 ? activePool : DEFAULT_QUESTIONS;
+    const pool = activePool;
+    if (pool.length === 0) return { completedCount: 0, totalCount: 0 };
     const seen = this.seenByTest.get(testKey);
     if (!seen) return { completedCount: 0, totalCount: pool.length };
     let count = 0;
@@ -133,7 +133,7 @@ class SmartQuestionDeck {
     orderMode: QuestionOrderMode = 'random',
     testKey = 'default'
   ): DrawnQuestionResult {
-    const pool = activePool.length > 0 ? activePool : DEFAULT_QUESTIONS;
+    const pool = activePool;
     const seen = this.getSeenSet(testKey);
     const lastId = this.lastQuestionByTest.get(testKey) ?? null;
 

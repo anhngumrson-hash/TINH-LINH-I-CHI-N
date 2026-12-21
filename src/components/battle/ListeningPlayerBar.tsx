@@ -251,16 +251,47 @@ interface ListeningTranscriptModalProps {
   transcript: string;
   activeLineIndex: number;
   isPlaying: boolean;
+  evidence?: string;
+  showEvidence?: boolean;
   onClose: () => void;
+}
+
+function escapeTranscriptRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderTranscriptLineText(text: string, evidenceRegex: RegExp | null): React.ReactNode {
+  if (!evidenceRegex) return text;
+  const parts = text.split(evidenceRegex);
+  if (parts.length <= 1) return text;
+  return parts.map((chunk, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="rounded-sm border-b-2 border-emerald-300 bg-emerald-400/30 px-1 py-0.5 font-extrabold text-emerald-100"
+      >
+        {chunk}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{chunk}</React.Fragment>
+    )
+  );
 }
 
 export const ListeningTranscriptModal: React.FC<ListeningTranscriptModalProps> = ({
   transcript,
   activeLineIndex,
   isPlaying,
+  evidence,
+  showEvidence = false,
   onClose,
 }) => {
   const lines = parseTranscriptDialogue(transcript);
+  const cleanEvidence = showEvidence && evidence ? evidence.replace(/<\/?(?:u|b)\s*>/gi, '').trim() : '';
+  const evidenceRegex =
+    cleanEvidence.length >= 3
+      ? new RegExp(`(${escapeTranscriptRegex(cleanEvidence)})`, 'gi')
+      : null;
 
   return (
     <div
@@ -287,16 +318,30 @@ export const ListeningTranscriptModal: React.FC<ListeningTranscriptModalProps> =
           </button>
         </div>
 
+        {cleanEvidence && (
+          <div className="border-b border-emerald-400/40 bg-emerald-500/15 px-6 py-2.5 shrink-0">
+            <p className="text-sm font-bold text-emerald-100">
+              <span className="font-black text-emerald-300 mr-1.5">Dẫn chứng đáp án:</span>
+              “{cleanEvidence}”
+            </p>
+          </div>
+        )}
+
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-3">
           {lines.map((line, idx) => {
             const isActive = isPlaying && activeLineIndex === idx;
+            const hasEvidenceMatch =
+              Boolean(cleanEvidence) &&
+              line.text.toLowerCase().includes(cleanEvidence.toLowerCase());
             return (
               <div
                 key={idx}
                 className={`rounded-xl border px-4 py-3 transition-all ${
                   isActive
                     ? 'bg-cyan-500/20 border-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.28)]'
-                    : 'bg-slate-950/75 border-slate-800'
+                    : hasEvidenceMatch
+                      ? 'bg-emerald-500/15 border-emerald-400/70'
+                      : 'bg-slate-950/75 border-slate-800'
                 }`}
               >
                 {line.speaker && (
@@ -307,10 +352,11 @@ export const ListeningTranscriptModal: React.FC<ListeningTranscriptModalProps> =
                   >
                     {line.speaker}
                     {isActive ? ' · Đang nói' : ''}
+                    {hasEvidenceMatch ? ' · Dẫn chứng' : ''}
                   </div>
                 )}
                 <p className="text-base xl:text-lg leading-relaxed text-slate-100 font-medium">
-                  {line.text}
+                  {renderTranscriptLineText(line.text, evidenceRegex)}
                 </p>
               </div>
             );

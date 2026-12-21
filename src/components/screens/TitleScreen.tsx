@@ -16,6 +16,7 @@ import {
 import { MONSTERS } from '../../data/monsters';
 import { filterQuestionsBySelection, getSelectionKey } from '../../data/questions';
 import { audioEngine } from '../../services/audioEngine';
+import { resolveExamClassAndTest } from '../../services/googleDriveSync';
 import { questionDeck } from '../../services/questionDeck';
 import {
   ActiveTestSelection,
@@ -93,7 +94,7 @@ export const TITLE_MENU_ITEMS: Array<{
   {
     id: 'questions',
     label: 'Quản Lý Đề',
-    sub: 'Drive & CSV 16 cột',
+    sub: 'Drive · JSON & CSV',
     icon: FileSpreadsheet,
     accent: 'from-cyan-400 to-blue-400',
   },
@@ -178,10 +179,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     [save.questionBank, save.activeSelection]
   );
 
-  const totalTestCount = useMemo(
-    () => new Set(save.questionBank.map((q) => `${q.className}::${q.testName}`)).size,
-    [save.questionBank]
-  );
+  const totalTestCount = useMemo(() => {
+    const keys = new Set(save.questionBank.map((q) => `${q.className}::${q.testName}`));
+    for (const exam of driveStatus.catalog || []) {
+      const { className, testName } = resolveExamClassAndTest(exam);
+      keys.add(`${className}::${testName}`);
+    }
+    return keys.size;
+  }, [driveStatus.catalog, save.questionBank]);
 
   const testProgress = useMemo(() => {
     void progressVersion;
@@ -422,7 +427,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </span>
                   </div>
                   <div className="text-base xl:text-lg font-extrabold text-white truncate">
-                    {save.activeSelection.className} • {save.activeSelection.testName} — {activePool.length} câu
+                    {save.activeSelection.className && save.activeSelection.testName
+                      ? `${save.activeSelection.className} • ${save.activeSelection.testName} — ${activePool.length} câu`
+                      : driveStatus.syncing || driveStatus.loadingExamId
+                        ? 'Đang tải đề mới nhất từ Google Drive...'
+                        : 'Chưa chọn đề — Bấm Đổi Đề để nạp từ Google Drive'}
                   </div>
                   <div className="text-xs text-slate-300 truncate">
                     Thứ tự:{' '}
@@ -626,6 +635,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               selection={save.activeSelection}
               questionOrder={save.teaching.questionOrder}
               progressVersion={progressVersion}
+              driveCatalog={driveStatus.catalog}
+              driveSyncing={driveStatus.syncing}
+              loadingExamId={driveStatus.loadingExamId}
+              onSyncDriveNow={onSyncDriveNow}
               onSelectTest={onChangeActiveSelection}
               onResetSpecificTest={onResetSpecificTest}
               onToggleQuestionOrder={onToggleQuestionOrder}
@@ -671,7 +684,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       <p className="text-xs text-slate-300 leading-relaxed">
                         Đặt lại tiến độ bài{' '}
                         <strong className="text-white">
-                          {save.activeSelection.className} • {save.activeSelection.testName}
+                          {save.activeSelection.className && save.activeSelection.testName
+                            ? `${save.activeSelection.className} • ${save.activeSelection.testName}`
+                            : 'Bài kiểm tra hiện tại'}
                         </strong>{' '}
                         về <strong>Câu 1 (0/{testProgress.totalCount})</strong>. Vẫn giữ nguyên Vàng, Tinh Linh và tất cả các đề.
                       </p>

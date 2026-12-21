@@ -2,11 +2,17 @@ import { DEFAULT_GOOGLE_DRIVE_SYNC_URL } from '../config/assetsConfig';
 import {
   applyGroupInheritance,
   decodeMultilineText,
-  DEFAULT_QUESTIONS,
+  getExamDateTimestamp,
+  isLegacyDemoQuestion,
+  isMrSonExamV1,
   parseCsvRowsRFC4180,
+  parseMrSonJsonToQuizCatcher,
+  parseQuestionsFromJson,
+  sanitizeExternalMediaUrl,
 } from '../data/questions';
 import {
   DriveAudioFile,
+  DriveExamListItem,
   DriveMediaAsset,
   DriveSyncedFileSummary,
   DriveSyncFile,
@@ -23,12 +29,15 @@ interface StoredDriveMeta {
   folderName: string;
   lastSyncedAt: string | null;
   files: DriveSyncedFileSummary[];
+  catalog: DriveExamListItem[];
   audioFiles: DriveAudioFile[];
 }
 
 const LEGACY_HARDCODED_URLS = new Set<string>([
   'https://script.google.com/macros/s/AKfycbydQG3QMS4OWjUFJFagRGZYJd6Qe94ooWHPB4daB75OqeRm0msEjSK4IKv3WIok71_iwA/exec',
   'https://script.google.com/macros/s/AKfycbwWWDnc6c6r_bXQB23Z61QkniAquXFL4N1SOjReaRO5GYm8yEO9zBdTCcRgX052xMDSkA/exec',
+  'https://script.google.com/macros/s/AKfycbzfQxLtn7EDUnERFDyQMPVdkI1NL9gS9bUX3UFppzleo3RR-sGy9wvvYmVFhANF4xCqnw/exec',
+  'https://script.google.com/macros/s/AKfycbxcNl3j-Oc4OHNyzsyQ_VZ5vVjMKFlHnS8VhfnaQmPtJgIWUQ3l4uBvKPmQyKPMxfCN/exec',
 ]);
 
 export function getStoredDriveSyncUrl(): string {
@@ -64,16 +73,19 @@ export function saveDriveSyncUrl(url: string): string {
 export function loadCachedDriveMeta(): StoredDriveMeta {
   try {
     const raw = window.localStorage.getItem(DRIVE_META_STORAGE_KEY);
-    if (!raw) return { folderName: '', lastSyncedAt: null, files: [], audioFiles: [] };
+    if (!raw) {
+      return { folderName: '', lastSyncedAt: null, files: [], catalog: [], audioFiles: [] };
+    }
     const parsed = JSON.parse(raw) as Partial<StoredDriveMeta>;
     return {
       folderName: typeof parsed.folderName === 'string' ? parsed.folderName : '',
       lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
       files: Array.isArray(parsed.files) ? parsed.files : [],
+      catalog: Array.isArray(parsed.catalog) ? parsed.catalog : [],
       audioFiles: Array.isArray(parsed.audioFiles) ? parsed.audioFiles : [],
     };
   } catch {
-    return { folderName: '', lastSyncedAt: null, files: [], audioFiles: [] };
+    return { folderName: '', lastSyncedAt: null, files: [], catalog: [], audioFiles: [] };
   }
 }
 
@@ -96,6 +108,8 @@ export function createInitialDriveStatus(questionBank: QuestionItem[]): DriveSyn
     folderName: meta.folderName,
     lastSyncedAt: meta.lastSyncedAt,
     files: meta.files,
+    catalog: meta.catalog,
+    loadingExamId: null,
     audioFiles: meta.audioFiles,
     totalDriveQuestions: driveQuestionsCount,
     totalDriveAssets: assetStats.total,
@@ -118,6 +132,104 @@ function parseFlexibleDifficulty(raw: unknown): 1 | 2 | 3 {
   return 1;
 }
 
+function stripExamExtension(fileName: string): string {
+  return fileName.replace(/\.(json|csv|xlsx?|gsheet)$/i, '').trim();
+}
+
+/**
+ * Suy luận cặp (className, testName) đồng nhất cho 1 mục đề thi từ `?action=list`
+ * - Ưu tiên `exam.meta.className` & `exam.meta.testName` (chuẩn `mrson-exam-v1`)
+ * - Nếu là file CSV cũ chưa có meta: suy luận nhẹ từ tên file (VD: "9SE1 - Test 1.csv") hoặc fallback "Google Drive"
+ */
+export function resolveExamClassAndTest(exam: {
+  name?: string;
+  title?: string;
+  meta?: { className?: string; testName?: string; title?: string };
+}): { className: string; testName: string } {
+  const metaClass = typeof exam.meta?.className === 'string' ? exam.meta.className.trim() : '';
+  const metaTest =
+    (typeof exam.meta?.testName === 'string' && exam.meta.testName.trim()) ||
+    (typeof exam.meta?.title === 'string' && exam.meta.title.trim()) ||
+    '';
+
+  const baseName = stripExamExtension(exam.title || exam.name || '') || 'Bài kiểm tra Drive';
+  if (metaClass && metaTest) {
+    return { className: metaClass, testName: metaTest };
+  }
+
+  // Tách nhẹ theo dấu " - " hoặc " | " nếu file CSV cũ không có meta
+  const parts = baseName.split(/\s+[-|–—]\s+/);
+  if (!metaClass && parts.length >= 2) {
+    return {
+      className: parts[0].trim() || 'Google Drive',
+      testName: metaTest || parts.slice(1).join(' - ').trim() || baseName,
+    };
+  }
+
+  return {
+    className: metaClass || 'Google Drive',
+    testName: metaTest || baseName,
+  };
+}
+
+function normalizeExamFormat(rawFormat: unknown, fileName?: string): 'json' | 'csv' {
+  const f = String(rawFormat ?? '').trim().toLowerCase();
+  if (f === 'json') return 'json';
+  if (f === 'csv') return 'csv';
+  if (fileName && /\.json$/i.test(fileName.trim())) return 'json';
+  return 'csv';
+}
+
+function normalizeCatalogItem(raw: unknown): DriveExamListItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+  if (!id && !name) return null;
+
+  const format = normalizeExamFormat(obj.format, name);
+  const title =
+    (typeof obj.title === 'string' && obj.title.trim()) ||
+    stripExamExtension(name) ||
+    id;
+
+  const rawMeta =
+    obj.meta && typeof obj.meta === 'object' && !Array.isArray(obj.meta)
+      ? (obj.meta as Record<string, unknown>)
+      : undefined;
+
+  const meta = rawMeta
+    ? {
+        id: typeof rawMeta.id === 'string' ? rawMeta.id.trim() : undefined,
+        schema: typeof rawMeta.schema === 'string' ? rawMeta.schema.trim() : undefined,
+        className: typeof rawMeta.className === 'string' ? rawMeta.className.trim() : undefined,
+        testName: typeof rawMeta.testName === 'string' ? rawMeta.testName.trim() : undefined,
+        title: typeof rawMeta.title === 'string' ? rawMeta.title.trim() : undefined,
+        createdAt:
+          typeof rawMeta.createdAt === 'string' && rawMeta.createdAt.trim()
+            ? rawMeta.createdAt.trim()
+            : undefined,
+        questionCount:
+          typeof rawMeta.questionCount === 'number' && Number.isFinite(rawMeta.questionCount)
+            ? rawMeta.questionCount
+            : typeof rawMeta.totalQuestions === 'number' && Number.isFinite(rawMeta.totalQuestions)
+              ? rawMeta.totalQuestions
+              : undefined,
+      }
+    : undefined;
+
+  return {
+    id: id || name,
+    name: name || title,
+    title,
+    format,
+    size: typeof obj.size === 'number' ? obj.size : undefined,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    meta,
+    parseWarning: typeof obj.parseWarning === 'string' ? obj.parseWarning : undefined,
+  };
+}
+
 /**
  * Parse 1 file CSV (hoặc Google Sheet export CSV) trả về từ Google Apps Script
  * theo chuẩn RFC-4180, hỗ trợ cả 12 cột cũ lẫn 16 cột mới (Reading & Listening + kế thừa groupId).
@@ -132,7 +244,6 @@ function parseDriveCsvFile(
 
   const header = rows[0].map((h) => h.toLowerCase().trim());
 
-  // Map column positions flexibly by header name, falling back to standard 12-16 col indices
   const findCol = (names: string[], fallbackIdx: number): number => {
     for (const name of names) {
       const idx = header.indexOf(name);
@@ -162,7 +273,7 @@ function parseDriveCsvFile(
     (file.fallbackClassName || '').trim() || 'Google Drive';
   const fallbackTest =
     (file.fallbackTestName || '').trim() ||
-    file.fileName.replace(/\.(csv|xlsx?|gsheet)$/i, '').trim() ||
+    stripExamExtension(file.fileName) ||
     'Bài kiểm tra Drive';
 
   const parsed: QuestionItem[] = [];
@@ -200,7 +311,7 @@ function parseDriveCsvFile(
 
     const groupId = getCell(colGroupId) || undefined;
     const passage = decodeMultilineText(getCell(colPassage));
-    const audioUrl = getCell(colAudioUrl) || undefined;
+    const audioUrl = sanitizeExternalMediaUrl(getCell(colAudioUrl));
     const transcript = decodeMultilineText(getCell(colTranscript));
 
     parsed.push({
@@ -222,10 +333,207 @@ function parseDriveCsvFile(
       transcript,
       source: 'google_drive',
       sourceFileId: file.fileId,
+      createdAt: file.lastUpdated || undefined,
     });
   }
 
   return applyGroupInheritance(parsed);
+}
+
+/**
+ * Phân luồng parse 1 bản ghi đề thi từ Web App API mới (`?action=get` hoặc phần tử trong `?action=all`):
+ * - `format === 'json'` -> `parseMrSonJsonToQuizCatcher(data)` (hoặc fallback JSON chuẩn cũ)
+ * - `format === 'csv'`  -> `parseDriveCsvFile(...)`
+ */
+function parseApiExamPayload(
+  entry: {
+    format?: unknown;
+    file?: {
+      id?: string;
+      name?: string;
+      title?: string;
+      size?: number;
+      updatedAt?: string;
+      meta?: { className?: string; testName?: string; title?: string; createdAt?: string };
+    };
+    data?: unknown;
+    content?: unknown;
+  },
+  fallbackExam: Partial<DriveExamListItem> | undefined,
+  usedIds: Set<string>
+): {
+  questions: QuestionItem[];
+  fileSummary: DriveSyncedFileSummary;
+  className: string;
+  testName: string;
+} {
+  const fileId =
+    (typeof entry.file?.id === 'string' && entry.file.id.trim()) ||
+    fallbackExam?.id ||
+    `drive_${Date.now()}`;
+  const fileName =
+    (typeof entry.file?.name === 'string' && entry.file.name.trim()) ||
+    fallbackExam?.name ||
+    `${fileId}.json`;
+  const format = normalizeExamFormat(entry.format ?? fallbackExam?.format, fileName);
+  const title =
+    (typeof entry.file?.title === 'string' && entry.file.title.trim()) ||
+    fallbackExam?.title ||
+    stripExamExtension(fileName);
+  const updatedAt =
+    (typeof entry.file?.updatedAt === 'string' && entry.file.updatedAt) ||
+    fallbackExam?.updatedAt ||
+    '';
+  const fallbackCreatedAt =
+    (typeof entry.file?.meta?.createdAt === 'string' && entry.file.meta.createdAt.trim()) ||
+    (typeof fallbackExam?.meta?.createdAt === 'string' && fallbackExam.meta.createdAt.trim()) ||
+    updatedAt ||
+    undefined;
+
+  const resolvedMeta = resolveExamClassAndTest({
+    name: fileName,
+    title,
+    meta: entry.file?.meta ?? fallbackExam?.meta,
+  });
+
+  let questions: QuestionItem[] = [];
+
+  if (format === 'json') {
+    let jsonObj: unknown = entry.data;
+    if (jsonObj === undefined && typeof entry.content === 'string' && entry.content.trim()) {
+      try {
+        jsonObj = JSON.parse(entry.content);
+      } catch {
+        jsonObj = undefined;
+      }
+    }
+
+    if (jsonObj && isMrSonExamV1(jsonObj)) {
+      questions = parseMrSonJsonToQuizCatcher(jsonObj, {
+        fallbackClassName: resolvedMeta.className,
+        fallbackTestName: resolvedMeta.testName,
+        source: 'google_drive',
+        sourceFileId: fileId,
+        createdAt: fallbackCreatedAt,
+        usedIds,
+      });
+    } else if (jsonObj !== undefined) {
+      const parsedFallback = parseQuestionsFromJson(JSON.stringify(jsonObj), {
+        fallbackClassName: resolvedMeta.className,
+        fallbackTestName: resolvedMeta.testName,
+        source: 'google_drive',
+      });
+      questions = parsedFallback.questions.map((q, idx) => {
+        let uid = q.id || `${fileId}_${idx + 1}`;
+        if (usedIds.has(uid)) {
+          uid = `${fileId}_${uid}_${idx + 1}`;
+        }
+        usedIds.add(uid);
+        return {
+          ...q,
+          id: uid,
+          source: 'google_drive',
+          sourceFileId: fileId,
+          createdAt: q.createdAt || fallbackCreatedAt,
+        };
+      });
+    }
+  } else {
+    const csvContent =
+      typeof entry.content === 'string'
+        ? entry.content
+        : typeof entry.data === 'string'
+          ? entry.data
+          : '';
+    questions = parseDriveCsvFile(
+      {
+        fileId,
+        fileName,
+        sourceType: 'csv',
+        fallbackClassName: resolvedMeta.className,
+        fallbackTestName: resolvedMeta.testName,
+        lastUpdated: updatedAt,
+        csvContent,
+      },
+      usedIds
+    );
+  }
+
+  const finalClass = questions[0]?.className || resolvedMeta.className;
+  const finalTest = questions[0]?.testName || resolvedMeta.testName;
+  const finalCreatedAt = questions[0]?.createdAt || fallbackCreatedAt;
+
+  return {
+    questions,
+    className: finalClass,
+    testName: finalTest,
+    fileSummary: {
+      fileId,
+      fileName,
+      sourceType: format === 'json' ? 'json' : 'csv',
+      format,
+      title,
+      size: typeof entry.file?.size === 'number' ? entry.file.size : fallbackExam?.size,
+      fallbackClassName: finalClass,
+      fallbackTestName: finalTest,
+      createdAt: finalCreatedAt,
+      lastUpdated: updatedAt,
+      questionCount: questions.length,
+      loaded: true,
+      parseWarning: fallbackExam?.parseWarning,
+    },
+  };
+}
+
+function buildAppsScriptUrl(baseUrl: string, params: Record<string, string>): string {
+  const trimmed = baseUrl.trim();
+  const [withoutHash] = trimmed.split('#');
+  const [basePart, existingQuery] = withoutHash.split('?');
+  const search = new URLSearchParams(existingQuery || '');
+  for (const [k, v] of Object.entries(params)) {
+    search.set(k, v);
+  }
+  search.set('t', String(Date.now()));
+  return `${basePart}?${search.toString()}`;
+}
+
+async function simpleGetJson(
+  url: string
+): Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false; error: string }> {
+  try {
+    // Simple GET request: TUYỆT ĐỐI KHÔNG gắn custom headers (tránh CORS preflight OPTIONS)
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+
+    if (!response.ok) {
+      return { ok: false, error: `Máy chủ trả về mã lỗi HTTP ${response.status}.` };
+    }
+
+    const rawText = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      return {
+        ok: false,
+        error:
+          'Phản hồi từ Apps Script không phải JSON hợp lệ (hãy kiểm tra quyền truy cập Web App là "Anyone / Bất kỳ ai").',
+      };
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return { ok: false, error: 'Dữ liệu phản hồi từ Google Apps Script không đúng định dạng.' };
+    }
+
+    return { ok: true, payload: payload as Record<string, unknown> };
+  } catch {
+    return {
+      ok: false,
+      error: 'Không thể kết nối tới Google Drive (mất mạng hoặc bị chặn).',
+    };
+  }
 }
 
 export interface DriveSyncResult {
@@ -233,10 +541,37 @@ export interface DriveSyncResult {
   folderName: string;
   syncedAt: string;
   fileSummaries: DriveSyncedFileSummary[];
+  catalog: DriveExamListItem[];
   driveQuestions: QuestionItem[];
   driveAudioFiles: DriveAudioFile[];
   driveAssets: DriveMediaAsset[];
   hasAssetsField: boolean;
+  error?: string;
+}
+
+export interface DriveCatalogResult {
+  ok: boolean;
+  mode: 'catalog' | 'legacy_full';
+  folderName: string;
+  syncedAt: string;
+  catalog: DriveExamListItem[];
+  fileSummaries: DriveSyncedFileSummary[];
+  // Chỉ có dữ liệu nếu Apps Script là bản cũ trả thẳng `files[]`
+  legacyDriveQuestions?: QuestionItem[];
+  driveAudioFiles: DriveAudioFile[];
+  driveAssets: DriveMediaAsset[];
+  hasAssetsField: boolean;
+  error?: string;
+}
+
+export interface DriveSingleExamResult {
+  ok: boolean;
+  examId: string;
+  format: 'json' | 'csv';
+  className: string;
+  testName: string;
+  questions: QuestionItem[];
+  fileSummary?: DriveSyncedFileSummary;
   error?: string;
 }
 
@@ -245,9 +580,364 @@ function isAudioFileName(fileName: string, mimeType?: string): boolean {
   return /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(fileName.trim());
 }
 
+function extractAudioAndAssets(payload: DriveSyncResponse): {
+  driveAssets: DriveMediaAsset[];
+  hasAssetsField: boolean;
+  driveAudioFiles: DriveAudioFile[];
+} {
+  const hasAssetsField = Array.isArray(payload.assets);
+  const driveAssets: DriveMediaAsset[] = hasAssetsField
+    ? (payload.assets || []).filter(
+        (a): a is DriveMediaAsset =>
+          Boolean(a && typeof a.fileId === 'string' && typeof a.fileName === 'string')
+      )
+    : [];
+
+  const audioByKey = new Map<string, DriveAudioFile>();
+  if (Array.isArray(payload.audioFiles)) {
+    for (const af of payload.audioFiles) {
+      if (!af || typeof af.fileName !== 'string' || typeof af.fileId !== 'string') continue;
+      audioByKey.set(af.fileName.trim().toLowerCase(), {
+        fileId: af.fileId,
+        fileName: af.fileName.trim(),
+        mimeType: af.mimeType,
+        folderPath: af.folderPath,
+        directUrl: af.directUrl,
+        size: af.size,
+        lastUpdated: af.lastUpdated,
+      });
+    }
+  }
+  for (const asset of driveAssets) {
+    if (!isAudioFileName(asset.fileName, asset.mimeType)) continue;
+    const key = asset.fileName.trim().toLowerCase();
+    if (!audioByKey.has(key)) {
+      audioByKey.set(key, {
+        fileId: asset.fileId,
+        fileName: asset.fileName.trim(),
+        mimeType: asset.mimeType,
+        folderPath: asset.folderPath,
+        directUrl: asset.directUrl,
+        lastUpdated: asset.lastUpdated,
+      });
+    }
+  }
+
+  return {
+    driveAssets,
+    hasAssetsField,
+    driveAudioFiles: Array.from(audioByKey.values()),
+  };
+}
+
 /**
- * Thực hiện Simple GET Request tới Google Apps Script Web App URL.
- * TUYỆT ĐỐI KHÔNG gửi custom HTTP headers để tránh CORS Preflight OPTIONS.
+ * BƯỚC 1 (Nhanh): Gọi `?action=list` để lấy danh mục toàn bộ đề thi (JSON `mrson-exam-v1` & CSV)
+ * kèm `meta.className` / `meta.testName` giúp mở trang chọn Lớp & Bài kiểm tra tức thì.
+ * Tự động tương thích ngược nếu URL là Apps Script cũ trả về `{ ok, files }`.
+ */
+export async function fetchDriveExamCatalog(syncUrl: string): Promise<DriveCatalogResult> {
+  const trimmed = syncUrl.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      mode: 'catalog',
+      folderName: '',
+      syncedAt: new Date().toISOString(),
+      catalog: [],
+      fileSummaries: [],
+      driveAudioFiles: [],
+      driveAssets: [],
+      hasAssetsField: false,
+      error: 'Chưa cấu hình đường dẫn Google Apps Script URL.',
+    };
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return {
+      ok: false,
+      mode: 'catalog',
+      folderName: '',
+      syncedAt: new Date().toISOString(),
+      catalog: [],
+      fileSummaries: [],
+      driveAudioFiles: [],
+      driveAssets: [],
+      hasAssetsField: false,
+      error: 'Đường dẫn phải bắt đầu bằng https://',
+    };
+  }
+
+  const url = buildAppsScriptUrl(trimmed, { action: 'list' });
+  const res = await simpleGetJson(url);
+  if (!res.ok) {
+    return {
+      ok: false,
+      mode: 'catalog',
+      folderName: '',
+      syncedAt: new Date().toISOString(),
+      catalog: [],
+      fileSummaries: [],
+      driveAudioFiles: [],
+      driveAssets: [],
+      hasAssetsField: false,
+      error: res.error,
+    };
+  }
+
+  const payload = res.payload as unknown as DriveSyncResponse;
+  if (payload.ok === false) {
+    return {
+      ok: false,
+      mode: 'catalog',
+      folderName: payload.folderName || '',
+      syncedAt: payload.syncedAt || new Date().toISOString(),
+      catalog: [],
+      fileSummaries: [],
+      driveAudioFiles: [],
+      driveAssets: [],
+      hasAssetsField: false,
+      error: payload.error || 'Google Apps Script báo lỗi khi lấy danh sách đề thi.',
+    };
+  }
+
+  const folderName = payload.folderName || 'Google Drive';
+  const syncedAt = payload.syncedAt || new Date().toISOString();
+  const { driveAssets, hasAssetsField, driveAudioFiles } = extractAudioAndAssets(payload);
+
+  if (hasAssetsField && !driveAssetStore.getDedicatedAssetsUrl()) {
+    driveAssetStore.updateAssets(driveAssets, folderName, syncedAt);
+  }
+
+  // API mới: { ok, folderName, total, exams: [{ id, name, title, format, size, updatedAt, meta?, parseWarning? }] }
+  if (Array.isArray(payload.exams)) {
+    const catalog = payload.exams
+      .map(normalizeCatalogItem)
+      .filter((item): item is DriveExamListItem => item !== null)
+      .sort(
+        (a, b) =>
+          getExamDateTimestamp(b.meta?.createdAt, b.updatedAt) -
+          getExamDateTimestamp(a.meta?.createdAt, a.updatedAt)
+      );
+
+    const fileSummaries: DriveSyncedFileSummary[] = catalog.map((exam) => {
+      const { className, testName } = resolveExamClassAndTest(exam);
+      return {
+        fileId: exam.id,
+        fileName: exam.name,
+        sourceType: exam.format === 'json' ? 'json' : 'csv',
+        format: exam.format,
+        title: exam.title,
+        size: exam.size,
+        fallbackClassName: className,
+        fallbackTestName: testName,
+        createdAt: exam.meta?.createdAt || exam.updatedAt || undefined,
+        lastUpdated: exam.updatedAt || '',
+        questionCount: exam.meta?.questionCount ?? 0,
+        loaded: false,
+        parseWarning: exam.parseWarning,
+      };
+    });
+
+    return {
+      ok: true,
+      mode: 'catalog',
+      folderName,
+      syncedAt,
+      catalog,
+      fileSummaries,
+      driveAudioFiles,
+      driveAssets,
+      hasAssetsField,
+    };
+  }
+
+  // Tương thích ngược với Apps Script cũ trả trực tiếp `{ ok, files: [...] }`
+  if (Array.isArray(payload.files)) {
+    const usedIds = new Set<string>();
+    const allDriveQuestions: QuestionItem[] = [];
+    const fileSummaries: DriveSyncedFileSummary[] = [];
+    const catalog: DriveExamListItem[] = [];
+
+    for (const file of payload.files) {
+      const qs = parseDriveCsvFile(file, usedIds);
+      allDriveQuestions.push(...qs);
+      const className = qs[0]?.className || file.fallbackClassName || 'Google Drive';
+      const testName =
+        qs[0]?.testName || file.fallbackTestName || stripExamExtension(file.fileName);
+      fileSummaries.push({
+        fileId: file.fileId,
+        fileName: file.fileName,
+        sourceType: file.sourceType === 'google_sheet' ? 'google_sheet' : 'csv',
+        format: 'csv',
+        title: testName,
+        fallbackClassName: className,
+        fallbackTestName: testName,
+        createdAt: file.lastUpdated || undefined,
+        lastUpdated: file.lastUpdated || '',
+        questionCount: qs.length,
+        loaded: true,
+      });
+      catalog.push({
+        id: file.fileId,
+        name: file.fileName,
+        title: testName,
+        format: 'csv',
+        updatedAt: file.lastUpdated || '',
+        meta: {
+          className,
+          testName,
+          createdAt: file.lastUpdated || undefined,
+          questionCount: qs.length,
+        },
+      });
+    }
+
+    catalog.sort(
+      (a, b) =>
+        getExamDateTimestamp(b.meta?.createdAt, b.updatedAt) -
+        getExamDateTimestamp(a.meta?.createdAt, a.updatedAt)
+    );
+    fileSummaries.sort(
+      (a, b) =>
+        getExamDateTimestamp(b.createdAt, b.lastUpdated) -
+        getExamDateTimestamp(a.createdAt, a.lastUpdated)
+    );
+
+    saveCachedDriveMeta({
+      folderName,
+      lastSyncedAt: syncedAt,
+      files: fileSummaries,
+      catalog,
+      audioFiles: driveAudioFiles,
+    });
+
+    return {
+      ok: true,
+      mode: 'legacy_full',
+      folderName,
+      syncedAt,
+      catalog,
+      fileSummaries,
+      legacyDriveQuestions: allDriveQuestions,
+      driveAudioFiles,
+      driveAssets,
+      hasAssetsField,
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'catalog',
+    folderName,
+    syncedAt,
+    catalog: [],
+    fileSummaries: [],
+    driveAudioFiles,
+    driveAssets,
+    hasAssetsField,
+  };
+}
+
+/**
+ * BƯỚC 2 (Tải theo nhu cầu): Gọi `?action=get&id=<encodeURIComponent(exam.id)>`
+ * và tự phân luồng JSON (`mrson-exam-v1`) hoặc CSV cũ.
+ */
+export async function fetchDriveExamById(
+  syncUrl: string,
+  exam: Pick<DriveExamListItem, 'id'> & Partial<DriveExamListItem>
+): Promise<DriveSingleExamResult> {
+  const trimmed = syncUrl.trim();
+  const examId = (exam.id || '').trim();
+  const fallbackFormat = normalizeExamFormat(exam.format, exam.name);
+  const resolvedFallback = resolveExamClassAndTest(exam);
+
+  if (!trimmed || !/^https?:\/\//i.test(trimmed) || !examId) {
+    return {
+      ok: false,
+      examId,
+      format: fallbackFormat,
+      className: resolvedFallback.className,
+      testName: resolvedFallback.testName,
+      questions: [],
+      error: 'Thiếu đường dẫn Apps Script hoặc mã đề thi.',
+    };
+  }
+
+  // Dùng encodeURIComponent rõ ràng cho exam.id (URLSearchParams tự encode đúng chuẩn)
+  const separator = trimmed.includes('?') ? '&' : '?';
+  const url = `${trimmed}${separator}action=get&id=${encodeURIComponent(examId)}&t=${Date.now()}`;
+  const res = await simpleGetJson(url);
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      examId,
+      format: fallbackFormat,
+      className: resolvedFallback.className,
+      testName: resolvedFallback.testName,
+      questions: [],
+      error: res.error,
+    };
+  }
+
+  const payload = res.payload as {
+    ok?: boolean;
+    format?: unknown;
+    file?: {
+      id?: string;
+      name?: string;
+      title?: string;
+      size?: number;
+      updatedAt?: string;
+      meta?: { className?: string; testName?: string; title?: string };
+    };
+    data?: unknown;
+    content?: unknown;
+    error?: string;
+  };
+
+  if (payload.ok === false) {
+    return {
+      ok: false,
+      examId,
+      format: fallbackFormat,
+      className: resolvedFallback.className,
+      testName: resolvedFallback.testName,
+      questions: [],
+      error: payload.error || 'Không thể tải chi tiết đề thi này từ Google Drive.',
+    };
+  }
+
+  const usedIds = new Set<string>();
+  const parsed = parseApiExamPayload(payload, exam, usedIds);
+  const actualFormat = normalizeExamFormat(payload.format ?? exam.format, payload.file?.name ?? exam.name);
+
+  if (parsed.questions.length === 0) {
+    return {
+      ok: false,
+      examId,
+      format: actualFormat,
+      className: parsed.className,
+      testName: parsed.testName,
+      questions: [],
+      fileSummary: parsed.fileSummary,
+      error: `Đề "${parsed.testName}" không có câu hỏi hợp lệ nào.`,
+    };
+  }
+
+  return {
+    ok: true,
+    examId,
+    format: actualFormat,
+    className: parsed.className,
+    testName: parsed.testName,
+    questions: parsed.questions,
+    fileSummary: parsed.fileSummary,
+  };
+}
+
+/**
+ * Tải toàn bộ đề thi trong 1 lần gọi `?action=all` (hỗ trợ cả JSON `mrson-exam-v1` & CSV,
+ * tự bỏ qua mọi phần tử có `ok === false`, đồng thời tương thích ngược với API `{ ok, files }` cũ).
  */
 export async function fetchGoogleDriveQuestions(syncUrl: string): Promise<DriveSyncResult> {
   const trimmed = syncUrl.trim();
@@ -257,6 +947,7 @@ export async function fetchGoogleDriveQuestions(syncUrl: string): Promise<DriveS
       folderName: '',
       syncedAt: new Date().toISOString(),
       fileSummaries: [],
+      catalog: [],
       driveQuestions: [],
       driveAudioFiles: [],
       driveAssets: [],
@@ -271,6 +962,7 @@ export async function fetchGoogleDriveQuestions(syncUrl: string): Promise<DriveS
       folderName: '',
       syncedAt: new Date().toISOString(),
       fileSummaries: [],
+      catalog: [],
       driveQuestions: [],
       driveAudioFiles: [],
       driveAssets: [],
@@ -279,158 +971,159 @@ export async function fetchGoogleDriveQuestions(syncUrl: string): Promise<DriveS
     };
   }
 
-  const separator = trimmed.includes('?') ? '&' : '?';
-  const cacheBustedUrl = `${trimmed}${separator}t=${Date.now()}`;
+  const url = buildAppsScriptUrl(trimmed, { action: 'all' });
+  const res = await simpleGetJson(url);
 
-  try {
-    // Simple GET request: NO custom headers (no Content-Type, no Authorization) -> zero CORS preflight!
-    const response = await fetch(cacheBustedUrl, {
-      method: 'GET',
-      redirect: 'follow',
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        folderName: '',
-        syncedAt: new Date().toISOString(),
-        fileSummaries: [],
-        driveQuestions: [],
-        driveAudioFiles: [],
-        driveAssets: [],
-        hasAssetsField: false,
-        error: `Máy chủ trả về mã lỗi HTTP ${response.status}.`,
-      };
-    }
-
-    const rawText = await response.text();
-    let payload: DriveSyncResponse;
-    try {
-      payload = JSON.parse(rawText) as DriveSyncResponse;
-    } catch {
-      return {
-        ok: false,
-        folderName: '',
-        syncedAt: new Date().toISOString(),
-        fileSummaries: [],
-        driveQuestions: [],
-        driveAudioFiles: [],
-        driveAssets: [],
-        hasAssetsField: false,
-        error:
-          'Phản hồi từ Apps Script không phải JSON hợp lệ (hãy kiểm tra quyền truy cập Web App là "Anyone / Bất kỳ ai").',
-      };
-    }
-
-    if (!payload || payload.ok === false) {
-      return {
-        ok: false,
-        folderName: payload?.folderName || '',
-        syncedAt: payload?.syncedAt || new Date().toISOString(),
-        fileSummaries: [],
-        driveQuestions: [],
-        driveAudioFiles: [],
-        driveAssets: [],
-        hasAssetsField: false,
-        error: payload?.error || 'Google Apps Script báo lỗi khi quét thư mục Drive.',
-      };
-    }
-
-    const files = Array.isArray(payload.files) ? payload.files : [];
-    const usedIds = new Set<string>();
-    const allDriveQuestions: QuestionItem[] = [];
-    const fileSummaries: DriveSyncedFileSummary[] = [];
-
-    for (const file of files) {
-      const qs = parseDriveCsvFile(file, usedIds);
-      allDriveQuestions.push(...qs);
-      fileSummaries.push({
-        fileId: file.fileId,
-        fileName: file.fileName,
-        sourceType: file.sourceType === 'google_sheet' ? 'google_sheet' : 'csv',
-        fallbackClassName: file.fallbackClassName || '',
-        fallbackTestName: file.fallbackTestName || '',
-        lastUpdated: file.lastUpdated || '',
-        questionCount: qs.length,
-      });
-    }
-
-    const folderName = payload.folderName || 'Google Drive';
-    const syncedAt = payload.syncedAt || new Date().toISOString();
-    const hasAssetsField = Array.isArray(payload.assets);
-    const driveAssets: DriveMediaAsset[] = hasAssetsField
-      ? (payload.assets || []).filter(
-          (a): a is DriveMediaAsset => Boolean(a && typeof a.fileId === 'string' && typeof a.fileName === 'string')
-        )
-      : [];
-
-    // Đọc mảng audioFiles từ Apps Script v2 (và tự gộp thêm các file âm thanh nếu có trong assets)
-    const audioByKey = new Map<string, DriveAudioFile>();
-    if (Array.isArray(payload.audioFiles)) {
-      for (const af of payload.audioFiles) {
-        if (!af || typeof af.fileName !== 'string' || typeof af.fileId !== 'string') continue;
-        audioByKey.set(af.fileName.trim().toLowerCase(), {
-          fileId: af.fileId,
-          fileName: af.fileName.trim(),
-          mimeType: af.mimeType,
-          folderPath: af.folderPath,
-          directUrl: af.directUrl,
-          size: af.size,
-          lastUpdated: af.lastUpdated,
-        });
-      }
-    }
-    for (const asset of driveAssets) {
-      if (!isAudioFileName(asset.fileName, asset.mimeType)) continue;
-      const key = asset.fileName.trim().toLowerCase();
-      if (!audioByKey.has(key)) {
-        audioByKey.set(key, {
-          fileId: asset.fileId,
-          fileName: asset.fileName.trim(),
-          mimeType: asset.mimeType,
-          folderPath: asset.folderPath,
-          directUrl: asset.directUrl,
-          lastUpdated: asset.lastUpdated,
-        });
-      }
-    }
-    const driveAudioFiles = Array.from(audioByKey.values());
-
-    // Nếu Apps Script trả về danh sách ảnh/âm thanh và không dùng link kho tài nguyên riêng thì cập nhật ngay!
-    if (hasAssetsField && !driveAssetStore.getDedicatedAssetsUrl()) {
-      driveAssetStore.updateAssets(driveAssets, folderName, syncedAt);
-    }
-
-    saveCachedDriveMeta({
-      folderName,
-      lastSyncedAt: syncedAt,
-      files: fileSummaries,
-      audioFiles: driveAudioFiles,
-    });
-
-    return {
-      ok: true,
-      folderName,
-      syncedAt,
-      fileSummaries,
-      driveQuestions: allDriveQuestions,
-      driveAudioFiles,
-      driveAssets,
-      hasAssetsField,
-    };
-  } catch {
+  if (!res.ok) {
     return {
       ok: false,
       folderName: '',
       syncedAt: new Date().toISOString(),
       fileSummaries: [],
+      catalog: [],
       driveQuestions: [],
       driveAudioFiles: [],
       driveAssets: [],
       hasAssetsField: false,
-      error: 'Không thể kết nối tới Google Drive (mất mạng hoặc bị chặn).',
+      error: res.error,
     };
   }
+
+  const payload = res.payload as unknown as DriveSyncResponse;
+  if (payload.ok === false) {
+    return {
+      ok: false,
+      folderName: payload.folderName || '',
+      syncedAt: payload.syncedAt || new Date().toISOString(),
+      fileSummaries: [],
+      catalog: [],
+      driveQuestions: [],
+      driveAudioFiles: [],
+      driveAssets: [],
+      hasAssetsField: false,
+      error: payload.error || 'Google Apps Script báo lỗi khi quét thư mục Drive.',
+    };
+  }
+
+  const folderName = payload.folderName || 'Google Drive';
+  const syncedAt = payload.syncedAt || new Date().toISOString();
+  const { driveAssets, hasAssetsField, driveAudioFiles } = extractAudioAndAssets(payload);
+
+  if (hasAssetsField && !driveAssetStore.getDedicatedAssetsUrl()) {
+    driveAssetStore.updateAssets(driveAssets, folderName, syncedAt);
+  }
+
+  const usedIds = new Set<string>();
+  const allDriveQuestions: QuestionItem[] = [];
+  const fileSummaries: DriveSyncedFileSummary[] = [];
+  const catalog: DriveExamListItem[] = [];
+
+  // API mới: { ok, folderName, total, exams: [ ...{ ok, format, file, data | content } ] }
+  if (Array.isArray(payload.exams)) {
+    for (const rawItem of payload.exams) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const item = rawItem as {
+        ok?: boolean;
+        format?: unknown;
+        file?: {
+          id?: string;
+          name?: string;
+          title?: string;
+          size?: number;
+          updatedAt?: string;
+          meta?: { className?: string; testName?: string; title?: string; createdAt?: string };
+        };
+        data?: unknown;
+        content?: unknown;
+      };
+      // Bắt buộc bỏ qua mọi phần tử có ok === false
+      if (item.ok === false) continue;
+
+      const parsed = parseApiExamPayload(item, undefined, usedIds);
+      allDriveQuestions.push(...parsed.questions);
+      fileSummaries.push(parsed.fileSummary);
+      catalog.push({
+        id: parsed.fileSummary.fileId,
+        name: parsed.fileSummary.fileName,
+        title: parsed.fileSummary.title || parsed.testName,
+        format: parsed.fileSummary.format || 'json',
+        size: parsed.fileSummary.size,
+        updatedAt: parsed.fileSummary.lastUpdated,
+        meta: {
+          className: parsed.className,
+          testName: parsed.testName,
+          createdAt: parsed.fileSummary.createdAt,
+          questionCount: parsed.questions.length,
+        },
+      });
+    }
+  } else if (Array.isArray(payload.files)) {
+    // Tương thích ngược với Apps Script cũ trả `{ ok, files: [...] }`
+    for (const file of payload.files) {
+      const qs = parseDriveCsvFile(file, usedIds);
+      allDriveQuestions.push(...qs);
+      const className = qs[0]?.className || file.fallbackClassName || 'Google Drive';
+      const testName =
+        qs[0]?.testName || file.fallbackTestName || stripExamExtension(file.fileName);
+      fileSummaries.push({
+        fileId: file.fileId,
+        fileName: file.fileName,
+        sourceType: file.sourceType === 'google_sheet' ? 'google_sheet' : 'csv',
+        format: 'csv',
+        title: testName,
+        fallbackClassName: className,
+        fallbackTestName: testName,
+        createdAt: file.lastUpdated || undefined,
+        lastUpdated: file.lastUpdated || '',
+        questionCount: qs.length,
+        loaded: true,
+      });
+      catalog.push({
+        id: file.fileId,
+        name: file.fileName,
+        title: testName,
+        format: 'csv',
+        updatedAt: file.lastUpdated || '',
+        meta: {
+          className,
+          testName,
+          createdAt: file.lastUpdated || undefined,
+          questionCount: qs.length,
+        },
+      });
+    }
+  }
+
+  catalog.sort(
+    (a, b) =>
+      getExamDateTimestamp(b.meta?.createdAt, b.updatedAt) -
+      getExamDateTimestamp(a.meta?.createdAt, a.updatedAt)
+  );
+  fileSummaries.sort(
+    (a, b) =>
+      getExamDateTimestamp(b.createdAt, b.lastUpdated) -
+      getExamDateTimestamp(a.createdAt, a.lastUpdated)
+  );
+
+  saveCachedDriveMeta({
+    folderName,
+    lastSyncedAt: syncedAt,
+    files: fileSummaries,
+    catalog,
+    audioFiles: driveAudioFiles,
+  });
+
+  return {
+    ok: true,
+    folderName,
+    syncedAt,
+    fileSummaries,
+    catalog,
+    driveQuestions: allDriveQuestions,
+    driveAudioFiles,
+    driveAssets,
+    hasAssetsField,
+  };
 }
 
 export interface DriveAssetsSyncResult {
@@ -591,32 +1284,62 @@ export async function fetchGoogleDriveAssets(syncUrl: string): Promise<DriveAsse
   }
 }
 
-const DEFAULT_QUESTION_IDS = new Set(DEFAULT_QUESTIONS.map((q) => q.id));
-
 /**
  * Gộp thông minh bộ câu hỏi mới đồng bộ từ Google Drive vào ngân hàng đề:
- * - Gỡ bỏ các câu source === 'google_drive' cũ (tự động cập nhật câu sửa & xóa file đã gỡ khỏi Drive)
- * - Nếu Drive có đề trùng (className + testName) với bộ mẫu mặc định tích hợp sẵn -> ưu tiên dùng 100% câu hỏi thật từ Drive, không trộn lẫn câu mẫu!
+ * - Gỡ bỏ các câu source === 'google_drive' cũ và các câu đề mẫu demo cũ
  * - Giữ nguyên 100% các câu giáo viên tự nhập / tạo thủ công trên máy tính (source === 'local').
- * - Đặt các đề Drive lên đầu để giáo viên thấy ngay bộ đề mới nhất từ Drive.
  */
 export function mergeDriveQuestionsIntoBank(
   existingBank: QuestionItem[],
   driveQuestions: QuestionItem[]
 ): QuestionItem[] {
-  const driveTestKeys = new Set(
-    driveQuestions.map((q) => `${q.className}::${q.testName}`)
-  );
-
   const nonDriveQuestions = existingBank.filter((q) => {
     if (q.source === 'google_drive') return false;
-    const isBuiltInDefault =
-      q.source === 'default' || (!q.source && DEFAULT_QUESTION_IDS.has(q.id));
-    if (isBuiltInDefault && driveTestKeys.has(`${q.className}::${q.testName}`)) {
-      return false;
-    }
+    if (isLegacyDemoQuestion(q)) return false;
     return true;
   });
 
   return [...driveQuestions, ...nonDriveQuestions];
+}
+
+/**
+ * Gộp 1 đề thi vừa tải qua `?action=get&id=...` vào ngân hàng câu hỏi hiện có:
+ * - Chỉ thay thế các câu của đúng đề (`sourceFileId === examFileId` hoặc cùng `className::testName` từ Drive)
+ * - Giữ nguyên các đề Drive khác đã tải và toàn bộ đề nội bộ (source === 'local')
+ */
+export function mergeSingleDriveExamIntoBank(
+  existingBank: QuestionItem[],
+  examFileId: string,
+  examQuestions: QuestionItem[]
+): QuestionItem[] {
+  if (examQuestions.length === 0) return existingBank;
+  const incomingTestKeys = new Set(
+    examQuestions.map((q) => `${q.className}::${q.testName}`)
+  );
+
+  const kept = existingBank.filter((q) => {
+    if (isLegacyDemoQuestion(q)) return false;
+    if (q.source === 'google_drive') {
+      if (q.sourceFileId === examFileId) return false;
+      if (incomingTestKeys.has(`${q.className}::${q.testName}`)) return false;
+      return true;
+    }
+    return true;
+  });
+
+  return [...examQuestions, ...kept];
+}
+
+/**
+ * Dọn sạch các câu hỏi Drive cũ không còn tồn tại trong danh mục `?action=list` mới nhất
+ */
+export function pruneRemovedDriveExamsFromBank(
+  existingBank: QuestionItem[],
+  validExamIds: Set<string>
+): QuestionItem[] {
+  return existingBank.filter((q) => {
+    if (q.source !== 'google_drive') return true;
+    if (!q.sourceFileId) return false;
+    return validExamIds.has(q.sourceFileId);
+  });
 }

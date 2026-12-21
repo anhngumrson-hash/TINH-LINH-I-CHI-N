@@ -16,10 +16,10 @@ import {
   HelpCircle,
   Loader2,
   Music,
+  PenLine,
   Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Square,
   Trash2,
@@ -28,24 +28,30 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  DEFAULT_QUESTIONS,
   exportQuestionsToCsv,
+  formatExamDateLabel,
   generateSampleCsvTemplate,
+  getExamDateTimestamp,
+  getModelAnswers,
   getQuestionOptions,
+  isWrittenQuestion,
   mergeQuestionsSkipDuplicates,
   parseQuestionsFromCsv,
   parseQuestionsFromJson,
 } from '../../data/questions';
 import { audioEngine } from '../../services/audioEngine';
+import { resolveExamClassAndTest } from '../../services/googleDriveSync';
 import { listeningAudioService } from '../../services/listeningAudioService';
 import { triggerFileDownload } from '../../services/saveStore';
 import {
   ActiveTestSelection,
+  DriveExamListItem,
   DriveSyncStatus,
   QuestionItem,
   SaveData,
 } from '../../types/game';
 import { StageBackdrop } from '../art/StageBackdrop';
+import { FormattedOptionText } from '../battle/FormattedQuestion';
 import { UtilityControls } from '../common/UtilityControls';
 
 interface QuestionManagerScreenProps {
@@ -59,6 +65,8 @@ interface QuestionManagerScreenProps {
   ) => void;
   onPlayTestNow: (selection: ActiveTestSelection) => void;
   onSaveAndSyncDrive: (url: string) => void;
+  onLoadDriveExam?: (exam: DriveExamListItem) => Promise<boolean> | void;
+  onSyncAllDriveExams?: (url: string) => void;
   onBack: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -83,6 +91,8 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
   onUpdateBank,
   onPlayTestNow,
   onSaveAndSyncDrive,
+  onLoadDriveExam,
+  onSyncAllDriveExams,
   onBack,
   isFullscreen,
   onToggleFullscreen,
@@ -164,29 +174,102 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
   const [isNewQuestionModal, setIsNewQuestionModal] = useState(false);
   const [showMediaOptions, setShowMediaOptions] = useState(false);
 
-  // Build hierarchical tree: Class -> Tests
-  const allClasses = useMemo(() => {
-    const set = new Set<string>([...extraClasses, ...bank.map((q) => q.className)]);
-    return Array.from(set);
-  }, [bank, extraClasses]);
-
-  const testsByClass = useMemo(() => {
-    const map: Record<string, string[]> = {};
-    allClasses.forEach((cls) => {
-      const s = new Set<string>(extraTests[cls] || []);
-      bank.filter((q) => q.className === cls).forEach((q) => s.add(q.testName));
-      map[cls] = Array.from(s);
-    });
+  // Map danh mục đề thi từ Drive (?action=list) theo cặp className::testName
+  const catalogByKey = useMemo(() => {
+    const map = new Map<string, DriveExamListItem>();
+    for (const exam of driveStatus.catalog || []) {
+      const { className, testName } = resolveExamClassAndTest(exam);
+      const key = `${className}::${testName}`;
+      if (!map.has(key)) {
+        map.set(key, exam);
+      }
+    }
     return map;
-  }, [allClasses, bank, extraTests]);
+  }, [driveStatus.catalog]);
+
+  // Build hierarchical tree: Class -> Tests, xếp thứ tự ngày tạo mới nhất trước & chia theo lớp
+  const { allClasses, testsByClass, testMetaByKey } = useMemo(() => {
+    const metaMap = new Map<
+      string,
+      { sortTs: number; createdAt?: string; updatedAt?: string }
+    >();
+
+    const recordMeta = (
+      cls: string,
+      test: string,
+      createdAt?: string,
+      updatedAt?: string
+    ) => {
+      if (!cls || !test) return;
+      const key = `${cls}::${test}`;
+      const ts = getExamDateTimestamp(createdAt, updatedAt);
+      const prev = metaMap.get(key);
+      if (!prev || ts > prev.sortTs) {
+        metaMap.set(key, {
+          sortTs: ts,
+          createdAt: createdAt || prev?.createdAt,
+          updatedAt: updatedAt || prev?.updatedAt,
+        });
+      }
+    };
+
+    const classSet = new Set<string>([...extraClasses]);
+    for (const q of bank) {
+      if (q.className) classSet.add(q.className);
+      recordMeta(q.className, q.testName, q.createdAt, undefined);
+    }
+    for (const exam of driveStatus.catalog || []) {
+      const { className, testName } = resolveExamClassAndTest(exam);
+      if (className) classSet.add(className);
+      recordMeta(className, testName, exam.meta?.createdAt, exam.updatedAt);
+    }
+
+    const byClass: Record<string, string[]> = {};
+    const classOrder: Array<{ cls: string; newestTs: number }> = [];
+
+    classSet.forEach((cls) => {
+      const testSet = new Set<string>(extraTests[cls] || []);
+      bank.filter((q) => q.className === cls).forEach((q) => testSet.add(q.testName));
+      for (const exam of driveStatus.catalog || []) {
+        const resolved = resolveExamClassAndTest(exam);
+        if (resolved.className === cls && resolved.testName) {
+          testSet.add(resolved.testName);
+        }
+      }
+      const sortedTests = Array.from(testSet).sort((a, b) => {
+        const tsA = metaMap.get(`${cls}::${a}`)?.sortTs ?? 0;
+        const tsB = metaMap.get(`${cls}::${b}`)?.sortTs ?? 0;
+        return tsB - tsA || a.localeCompare(b, 'vi');
+      });
+      byClass[cls] = sortedTests;
+      const newestTs = sortedTests.reduce(
+        (max, t) => Math.max(max, metaMap.get(`${cls}::${t}`)?.sortTs ?? 0),
+        0
+      );
+      classOrder.push({ cls, newestTs });
+    });
+
+    classOrder.sort((a, b) => b.newestTs - a.newestTs || a.cls.localeCompare(b.cls, 'vi'));
+
+    return {
+      allClasses: classOrder.map((c) => c.cls),
+      testsByClass: byClass,
+      testMetaByKey: metaMap,
+    };
+  }, [bank, driveStatus.catalog, extraClasses, extraTests]);
 
   const effectiveClass = allClasses.includes(selectedClass)
     ? selectedClass
-    : allClasses[0] || 'Lớp 9SE1';
-  const currentTests = testsByClass[effectiveClass] || [];
+    : allClasses[0] || '';
+  const currentTests = effectiveClass ? testsByClass[effectiveClass] || [] : [];
   const effectiveTest = currentTests.includes(selectedTest)
     ? selectedTest
     : currentTests[0] || '';
+
+  const selectedCatalogExam = useMemo(
+    () => (effectiveTest ? catalogByKey.get(`${effectiveClass}::${effectiveTest}`) : undefined),
+    [catalogByKey, effectiveClass, effectiveTest]
+  );
 
   const questionsInSelectedTest = useMemo(
     () =>
@@ -321,6 +404,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
       className: effectiveClass,
       testName: effectiveTest || 'Bài kiểm tra mới',
       section: 'Trắc nghiệm',
+      questionType: 'mcq',
       difficulty: 1,
       question: '',
       optionA: '',
@@ -328,6 +412,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
       optionC: '',
       optionD: '',
       correctIndex: 0,
+      acceptedAnswers: [],
       explanation: '',
       groupId: '',
       passage: '',
@@ -342,6 +427,8 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
     setShowMediaOptions(Boolean(q.groupId || q.passage || q.audioUrl || q.transcript));
     setEditingQuestion({
       ...q,
+      questionType: q.questionType || (isWrittenQuestion(q) ? 'rewrite' : 'mcq'),
+      acceptedAnswers: q.acceptedAnswers ? [...q.acceptedAnswers] : [],
       groupId: q.groupId || '',
       passage: q.passage || '',
       audioUrl: q.audioUrl || '',
@@ -351,15 +438,37 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
 
   const handleSaveQuestionModal = () => {
     if (!editingQuestion) return;
-    if (
-      !editingQuestion.question.trim() ||
+    const isWritten =
+      editingQuestion.questionType !== undefined &&
+      editingQuestion.questionType !== 'mcq' &&
+      editingQuestion.questionType !== 'multiple_choice';
+    const cleanedAccepted = (editingQuestion.acceptedAnswers || [])
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (!editingQuestion.question.trim()) {
+      audioEngine.playSfx('fail');
+      setStatus({ type: 'err', text: 'Vui lòng nhập nội dung câu hỏi.' });
+      return;
+    }
+
+    if (isWritten) {
+      if (cleanedAccepted.length === 0 && !editingQuestion.optionA.trim()) {
+        audioEngine.playSfx('fail');
+        setStatus({
+          type: 'err',
+          text: 'Vui lòng nhập ít nhất 1 Đáp án mẫu cho câu tự luận / ghi đáp án.',
+        });
+        return;
+      }
+    } else if (
       !editingQuestion.optionA.trim() ||
       !editingQuestion.optionB.trim() ||
       !editingQuestion.optionC.trim() ||
       !editingQuestion.optionD.trim()
     ) {
       audioEngine.playSfx('fail');
-      setStatus({ type: 'err', text: 'Vui lòng nhập đầy đủ câu hỏi và cả 4 đáp án A, B, C, D.' });
+      setStatus({ type: 'err', text: 'Vui lòng nhập đầy đủ cả 4 đáp án A, B, C, D.' });
       return;
     }
 
@@ -368,24 +477,33 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
     const audioUrlClean = editingQuestion.audioUrl?.trim() || undefined;
     const transcriptClean = editingQuestion.transcript?.trim() || undefined;
 
+    const finalOptionA = editingQuestion.optionA.trim() || (cleanedAccepted[0] ?? '');
+    const primaryAnswer =
+      (isWritten && cleanedAccepted[0]) ||
+      getQuestionOptions({ ...editingQuestion, optionA: finalOptionA })[editingQuestion.correctIndex] ||
+      finalOptionA;
+
     const cleaned: QuestionItem = {
       ...editingQuestion,
       className: editingQuestion.className.trim() || effectiveClass,
       testName: editingQuestion.testName.trim() || effectiveTest || 'Bài kiểm tra mới',
-      section: editingQuestion.section.trim() || 'Trắc nghiệm',
+      section: editingQuestion.section.trim() || (isWritten ? 'Viết lại câu' : 'Trắc nghiệm'),
+      questionType: isWritten ? editingQuestion.questionType || 'rewrite' : 'mcq',
       question: editingQuestion.question.trim(),
-      optionA: editingQuestion.optionA.trim(),
+      optionA: finalOptionA,
       optionB: editingQuestion.optionB.trim(),
       optionC: editingQuestion.optionC.trim(),
       optionD: editingQuestion.optionD.trim(),
+      acceptedAnswers: isWritten && cleanedAccepted.length > 0 ? cleanedAccepted : undefined,
       explanation:
         editingQuestion.explanation.trim() ||
-        `Đáp án đúng là: ${getQuestionOptions(editingQuestion)[editingQuestion.correctIndex]}.`,
+        `Đáp án đúng là: ${primaryAnswer}.`,
       groupId: groupIdClean,
       passage: passageClean,
       audioUrl: audioUrlClean,
       transcript: transcriptClean,
       source: editingQuestion.source || 'local',
+      createdAt: editingQuestion.createdAt || new Date().toISOString(),
     };
 
     const nextBank = isNewQuestionModal
@@ -424,9 +542,13 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
     try {
       const text = await file.text();
       const lower = file.name.toLowerCase();
+      const baseFileName = file.name.replace(/\.(json|csv)$/i, '').trim() || 'Đề nhập từ máy';
       const result = lower.endsWith('.csv')
         ? parseQuestionsFromCsv(text)
-        : parseQuestionsFromJson(text);
+        : parseQuestionsFromJson(text, {
+            fallbackTestName: baseFileName,
+            source: 'local',
+          });
 
       if (result.error || result.questions.length === 0) {
         audioEngine.playSfx('fail');
@@ -434,9 +556,11 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
         return;
       }
 
+      const importTimestamp = new Date().toISOString();
       const localTaggedQuestions: QuestionItem[] = result.questions.map((q) => ({
         ...q,
         source: 'local',
+        createdAt: q.createdAt || importTimestamp,
       }));
 
       if (importMode === 'append') {
@@ -487,7 +611,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                 Quản Lý Lớp Học & Bài Kiểm Tra
               </h1>
               <p className="text-xs xl:text-sm text-slate-300 mt-0.5">
-                Mỗi Bài kiểm tra gộp trọn gói toàn bộ dạng bài · Hỗ trợ CSV 16 cột (Đọc hiểu & Nghe hiểu + MP3 Drive, tương thích ngược CSV 12 cột cũ)
+                Hỗ trợ đề chuẩn JSON <span className="text-emerald-300 font-bold">mrson-exam-v1</span> &amp; tương thích ngược CSV 12/16 cột · Tải nhanh từ Google Drive theo từng đề hoặc nhập file từ máy tính
               </p>
             </div>
             <UtilityControls
@@ -685,9 +809,13 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                             (q) => q.className === cls && q.testName === tName
                           );
                           const tCount = testQuestions.length;
-                          const isFromDrive = testQuestions.some(
-                            (q) => q.source === 'google_drive'
-                          );
+                          const catalogItem = catalogByKey.get(`${cls}::${tName}`);
+                          const isFromDrive =
+                            testQuestions.some((q) => q.source === 'google_drive') ||
+                            Boolean(catalogItem);
+                          const isUnloadedDrive = Boolean(catalogItem) && tCount === 0;
+                          const isLoadingThis =
+                            Boolean(catalogItem) && driveStatus.loadingExamId === catalogItem?.id;
                           const isViewing = effectiveClass === cls && effectiveTest === tName;
                           const isActiveGameTest =
                             save.activeSelection.className === cls &&
@@ -708,6 +836,9 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                                   audioEngine.playSfx('click');
                                   setSelectedClass(cls);
                                   setSelectedTest(tName);
+                                  if (isUnloadedDrive && catalogItem && onLoadDriveExam) {
+                                    void onLoadDriveExam(catalogItem);
+                                  }
                                 }}
                                 className="min-w-0 flex-1 text-left cursor-pointer"
                               >
@@ -716,9 +847,13 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                                     {tName}
                                   </span>
                                   {isFromDrive ? (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 shrink-0">
-                                      <Cloud className="h-2.5 w-2.5" />
-                                      Drive
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 shrink-0 uppercase">
+                                      {isLoadingThis ? (
+                                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                      ) : (
+                                        <Cloud className="h-2.5 w-2.5" />
+                                      )}
+                                      {catalogItem ? catalogItem.format.toUpperCase() : 'Drive'}
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-0.5 rounded bg-slate-800 border border-slate-600/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 shrink-0">
@@ -728,7 +863,24 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                                   )}
                                 </div>
                                 <div className="text-[11px] text-slate-400 tabular-nums">
-                                  {tCount} câu {isActiveGameTest ? '· Đang chọn' : ''}
+                                  {isLoadingThis
+                                    ? 'Đang tải đề từ Drive...'
+                                    : isUnloadedDrive
+                                      ? `${
+                                          catalogItem?.meta?.questionCount
+                                            ? `${catalogItem.meta.questionCount} câu · `
+                                            : ''
+                                        }Bấm để tải từ Drive`
+                                      : `${tCount} câu`}
+                                  {(() => {
+                                    const meta = testMetaByKey.get(`${cls}::${tName}`);
+                                    const dateText = formatExamDateLabel(
+                                      meta?.createdAt,
+                                      meta?.updatedAt
+                                    );
+                                    return dateText ? ` · ${dateText}` : '';
+                                  })()}
+                                  {isActiveGameTest ? ' · Đang chọn' : ''}
                                 </div>
                               </button>
 
@@ -789,26 +941,22 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                 })}
               </div>
 
-              {/* Restore Default Button */}
+              {/* Refresh Drive Bank Button */}
               <button
                 type="button"
+                disabled={driveStatus.syncing}
                 onClick={() => {
                   audioEngine.playSfx('click');
-                  onUpdateBank(structuredClone(DEFAULT_QUESTIONS), [], {}, {
-                    className: 'Lớp 9SE1',
-                    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-                  });
-                  setSelectedClass('Lớp 9SE1');
-                  setSelectedTest('Ôn tập Unit 4, 5, 6, 7, 8');
-                  setStatus({
-                    type: 'ok',
-                    text: `Đã khôi phục bộ ${DEFAULT_QUESTIONS.length} câu Tiếng Anh mẫu (Lớp 9SE1, 7A, 5A).`,
-                  });
+                  onSaveAndSyncDrive(driveUrlInput);
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-amber-400/50 py-2 text-xs font-bold text-amber-300 cursor-pointer"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-emerald-400/50 py-2 text-xs font-bold text-emerald-300 cursor-pointer disabled:opacity-60"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Khôi Phục Kho Đề Mẫu Mặc Định</span>
+                <RefreshCw className={`h-3.5 w-3.5 ${driveStatus.syncing ? 'animate-spin' : ''}`} />
+                <span>
+                  {driveStatus.syncing
+                    ? 'Đang đồng bộ kho đề Google Drive...'
+                    : 'Làm Mới Kho Đề Từ Google Drive'}
+                </span>
               </button>
             </div>
 
@@ -868,17 +1016,52 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
               {/* Internally Scrollable Questions List */}
               <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-0">
                 {visibleQuestions.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center text-center text-slate-400 gap-2 py-8">
-                    <p className="text-sm font-semibold">
-                      Chưa có câu hỏi nào trong bộ lọc này.
-                    </p>
-                    <p className="text-xs">
-                      Bấm <strong>+ Thêm Câu Hỏi</strong> hoặc <strong>Nhập File .CSV / .JSON</strong> bên dưới.
-                    </p>
+                  <div className="flex h-full flex-col items-center justify-center text-center text-slate-400 gap-3 py-8">
+                    {selectedCatalogExam && questionsInSelectedTest.length === 0 ? (
+                      driveStatus.loadingExamId === selectedCatalogExam.id ? (
+                        <>
+                          <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+                          <p className="text-sm font-bold text-emerald-200">
+                            Đang tải chi tiết đề &ldquo;{effectiveTest}&rdquo; từ Google Drive...
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <Cloud className="h-7 w-7 text-emerald-400" />
+                          <p className="text-sm font-bold text-white">
+                            Đề &ldquo;{effectiveTest}&rdquo; ({selectedCatalogExam.format.toUpperCase()}) nằm trên Google Drive và chưa tải chi tiết về máy.
+                          </p>
+                          {onLoadDriveExam && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                audioEngine.playSfx('click');
+                                void onLoadDriveExam(selectedCatalogExam);
+                              }}
+                              className="clip-angled-sm flex items-center gap-2 bg-emerald-400 hover:bg-emerald-300 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>Tải Chi Tiết Đề Này Ngay</span>
+                            </button>
+                          )}
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold">
+                          Chưa có câu hỏi nào trong bộ lọc này.
+                        </p>
+                        <p className="text-xs">
+                          Bấm <strong>+ Thêm Câu Hỏi</strong> hoặc <strong>Nhập File .JSON (mrson-exam-v1) / .CSV</strong> bên dưới.
+                        </p>
+                      </>
+                    )}
                   </div>
                 ) : (
                   visibleQuestions.map((q, idx) => {
                     const opts = getQuestionOptions(q);
+                    const isWritten = isWrittenQuestion(q);
+                    const models = isWritten ? getModelAnswers(q) : [];
                     return (
                       <div
                         key={q.id}
@@ -888,6 +1071,15 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold">
                             <span className="font-display text-slate-400">#{idx + 1}</span>
                             <span className="text-amber-300">{q.section}</span>
+                            {isWritten && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className="inline-flex items-center gap-1 rounded bg-cyan-500/20 border border-cyan-400/50 px-1.5 py-0.5 text-[10px] font-extrabold text-cyan-200">
+                                  <PenLine className="h-2.5 w-2.5" />
+                                  Ghi đáp án
+                                </span>
+                              </>
+                            )}
                             <span aria-hidden="true" className="text-slate-600">·</span>
                             <span className="text-sky-300">
                               Độ khó {q.difficulty} (
@@ -899,6 +1091,14 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                                 <span className="inline-flex items-center gap-1 text-cyan-300">
                                   <BookOpen className="h-3 w-3" />
                                   Bài đọc
+                                </span>
+                              </>
+                            )}
+                            {q.wordBank && q.wordBank.length > 0 && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className="text-amber-200">
+                                  Word Bank ({q.wordBank.length})
                                 </span>
                               </>
                             )}
@@ -925,10 +1125,24 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                             <span className="text-slate-500 font-mono text-[10px]">{q.id}</span>
                           </div>
                           <div className="text-sm font-bold text-white leading-snug whitespace-normal break-words">
-                            {q.question}
+                            <FormattedOptionText text={q.question} />
                           </div>
+                          {isWritten && models.length > 0 && (
+                            <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-1.5 text-xs space-y-0.5">
+                              <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                                Đáp án mẫu ({models.length}):
+                              </div>
+                              {models.map((ans, aIdx) => (
+                                <div key={aIdx} className="font-bold text-emerald-100 whitespace-normal break-words">
+                                  ✓ {ans}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {opts.some((o) => o.trim().length > 0) && (
                           <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-4 gap-y-1 pt-0.5 text-xs">
                             {opts.map((optText, oIdx) => {
+                              if (!optText.trim()) return null;
                               const isRight = oIdx === q.correctIndex;
                               return (
                                 <div
@@ -942,14 +1156,20 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                                   <span className="font-display mr-1">
                                     {['A', 'B', 'C', 'D'][oIdx]}.
                                   </span>
-                                  <span>{optText}</span>
+                                  <FormattedOptionText text={optText} />
                                 </div>
                               );
                             })}
                           </div>
+                          )}
                           {q.explanation && (
                             <div className="text-[11px] text-slate-400 leading-snug whitespace-normal break-words pt-0.5">
                               Giải thích: {q.explanation}
+                            </div>
+                          )}
+                          {q.evidence && (
+                            <div className="text-[11px] text-emerald-300/90 leading-snug whitespace-normal break-words">
+                              Dẫn chứng: &ldquo;{q.evidence}&rdquo;
                             </div>
                           )}
                         </div>
@@ -995,7 +1215,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                     className="clip-angled-sm flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 px-3.5 py-2 text-xs font-black text-slate-950 cursor-pointer whitespace-nowrap"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Nhập Bổ Sung (.CSV / .JSON)</span>
+                    <span>Nhập .JSON (mrson-exam-v1) / .CSV</span>
                   </button>
                   <button
                     type="button"
@@ -1108,7 +1328,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                     }`}
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5" />
-                    <span>File Đề CSV / Sheets ({driveStatus.files.length})</span>
+                    <span>File Đề JSON / CSV ({driveStatus.files.length})</span>
                   </button>
                   <button
                     type="button"
@@ -1137,38 +1357,91 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                   {driveModalTab === 'csv' ? (
                     driveStatus.files.length === 0 ? (
                       <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-6 text-center text-sm text-slate-400">
-                        Chưa phát hiện file CSV / Google Sheets nào từ Google Drive. Hãy bấm{' '}
-                        <strong className="text-emerald-300">Lưu & Đồng bộ ngay</strong> để quét thư mục.
+                        Chưa phát hiện file đề JSON / CSV nào từ Google Drive. Hãy bấm{' '}
+                        <strong className="text-emerald-300">Lưu &amp; Đồng bộ ngay</strong> để quét thư mục.
                       </div>
                     ) : (
-                      driveStatus.files.map((f) => (
-                        <div
-                          key={f.fileId}
-                          className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/80 border border-slate-700/70 px-4 py-3"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-2">
-                              <FileSpreadsheet className="h-4 w-4 text-emerald-400 shrink-0" />
-                              <span className="text-sm font-extrabold text-white truncate">
+                      driveStatus.files.map((f) => {
+                        const catalogMatch = (driveStatus.catalog || []).find(
+                          (item) => item.id === f.fileId
+                        );
+                        const isLoadingThis = driveStatus.loadingExamId === f.fileId;
+                        const isJson = f.format === 'json' || f.sourceType === 'json';
+                        return (
+                          <div
+                            key={f.fileId}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/80 border border-slate-700/70 px-4 py-3"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <FileSpreadsheet
+                                  className={`h-4 w-4 shrink-0 ${
+                                    isJson ? 'text-emerald-400' : 'text-sky-400'
+                                  }`}
+                                />
+                                <span className="text-sm font-extrabold text-white truncate">
+                                  {f.title || f.fileName}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
+                                    isJson
+                                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300'
+                                      : 'bg-slate-800 text-sky-300'
+                                  }`}
+                                >
+                                  {f.sourceType === 'google_sheet'
+                                    ? 'Google Sheet'
+                                    : isJson
+                                      ? 'JSON'
+                                      : 'CSV'}
+                                </span>
+                                {f.loaded && (
+                                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300 shrink-0">
+                                    Đã tải
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400 truncate">
+                                {f.fallbackClassName ? `Lớp: ${f.fallbackClassName} · ` : ''}
                                 {f.fileName}
-                              </span>
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-300 shrink-0">
-                                {f.sourceType === 'google_sheet' ? 'Google Sheet' : 'CSV'}
-                              </span>
+                                {(() => {
+                                  const dateText = formatExamDateLabel(f.createdAt, f.lastUpdated);
+                                  return dateText ? ` · Ngày tạo: ${dateText}` : '';
+                                })()}
+                              </div>
+                              {f.parseWarning && (
+                                <div className="text-[11px] text-amber-300 truncate">
+                                  Cảnh báo: {f.parseWarning}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-xs text-slate-400 truncate">
-                              {f.fallbackClassName ? `Thư mục/Lớp: ${f.fallbackClassName} · ` : ''}
-                              Cập nhật:{' '}
-                              {f.lastUpdated
-                                ? new Date(f.lastUpdated).toLocaleString('vi-VN')
-                                : 'Không rõ'}
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="font-display text-sm font-black text-amber-300 tabular-nums">
+                                {f.questionCount > 0 ? `${f.questionCount} câu` : 'Chưa tải'}
+                              </div>
+                              {catalogMatch && onLoadDriveExam && (
+                                <button
+                                  type="button"
+                                  disabled={isLoadingThis}
+                                  onClick={() => {
+                                    audioEngine.playSfx('click');
+                                    void onLoadDriveExam(catalogMatch);
+                                  }}
+                                  className="flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-emerald-400 hover:text-slate-950 border border-slate-600 px-2.5 py-1.5 text-[11px] font-black text-slate-200 cursor-pointer disabled:opacity-60"
+                                >
+                                  {isLoadingThis ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Download className="h-3 w-3" />
+                                  )}
+                                  <span>{f.loaded ? 'Tải lại' : 'Tải đề'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
-                          <div className="font-display text-sm font-black text-amber-300 tabular-nums shrink-0">
-                            {f.questionCount} câu
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )
                   ) : driveStatus.audioFiles.length === 0 ? (
                     <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-6 text-center text-sm text-slate-400 space-y-1.5">
@@ -1254,6 +1527,20 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                     {driveStatus.audioFiles.length} file âm thanh
                   </span>
                   <div className="flex items-center gap-2">
+                    {onSyncAllDriveExams && (
+                      <button
+                        type="button"
+                        disabled={driveStatus.syncing}
+                        onClick={() => {
+                          audioEngine.playSfx('click');
+                          onSyncAllDriveExams(driveUrlInput);
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 px-3.5 py-2 text-xs font-black text-slate-950 cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Tải Tất Cả Đề (Offline)</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={driveStatus.syncing}
@@ -1261,10 +1548,10 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                         audioEngine.playSfx('click');
                         onSaveAndSyncDrive(driveUrlInput);
                       }}
-                      className="flex items-center gap-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer"
+                      className="flex items-center gap-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 px-4 py-2 text-xs font-black text-slate-950 cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${driveStatus.syncing ? 'animate-spin' : ''}`} />
-                      <span>Quét Lại Ngay</span>
+                      <span>Quét Lại Danh Sách</span>
                     </button>
                     <button
                       type="button"
@@ -1302,19 +1589,21 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
 
                 <ol className="space-y-3 text-sm text-slate-200">
                   <li className="rounded-xl bg-slate-950/75 border border-slate-800 p-3">
-                    <strong className="text-sky-300">Bước 1 · Bỏ file đề & âm thanh vào thư mục Drive:</strong> Tải các file đề{' '}
-                    <code className="text-amber-300">.csv</code> (chuẩn 16 cột UTF-8 hỗ trợ Reading & Listening, tương thích ngược 12 cột cũ), Google Sheets và file băng nghe{' '}
-                    <code className="text-fuchsia-300">.mp3 / .wav</code> vào cùng thư mục Drive dùng chung.
+                    <strong className="text-sky-300">Bước 1 · Bỏ file đề &amp; âm thanh vào thư mục Drive:</strong> Tải các file đề{' '}
+                    <code className="text-emerald-300">.json (mrson-exam-v1)</code> hoặc{' '}
+                    <code className="text-amber-300">.csv</code> (chuẩn 12/16 cột UTF-8) và file băng nghe{' '}
+                    <code className="text-fuchsia-300">.mp3 / .wav</code> vào thư mục Drive dùng chung.
                   </li>
                   <li className="rounded-xl bg-slate-950/75 border border-slate-800 p-3">
-                    <strong className="text-sky-300">Bước 2 · Triển khai Apps Script Web App (v2):</strong> Trong Google Apps Script, chọn{' '}
-                    <em>Deploy → Web app</em>, đặt quyền truy cập là{' '}
+                    <strong className="text-sky-300">Bước 2 · Triển khai Apps Script Web App:</strong> Trong Google Apps Script hỗ trợ{' '}
+                    <code className="text-sky-300">?action=list</code>, <code className="text-sky-300">?action=get&amp;id=...</code>,{' '}
+                    <code className="text-sky-300">?action=all</code>, đặt quyền truy cập là{' '}
                     <strong className="text-emerald-300">Anyone (Bất kỳ ai)</strong> rồi sao chép đường dẫn kết thúc bằng{' '}
                     <code className="text-amber-300">/exec</code>.
                   </li>
                   <li className="rounded-xl bg-slate-950/75 border border-slate-800 p-3">
-                    <strong className="text-sky-300">Bước 3 · Dán link & Đồng bộ tự động:</strong> Dán URL vào thanh{' '}
-                    <em>Kết nối Thư mục Google Drive</em> rồi bấm <strong className="text-emerald-300">Lưu & Đồng bộ ngay</strong>. Đề và danh sách băng nghe MP3 sẽ tự động đồng bộ và lưu đệm!
+                    <strong className="text-sky-300">Bước 3 · Dán link &amp; Đồng bộ tự động:</strong> Dán URL vào thanh{' '}
+                    <em>Kết nối Thư mục Google Drive</em> rồi bấm <strong className="text-emerald-300">Lưu &amp; Đồng bộ ngay</strong>. Game tự quét danh sách lớp/đề tức thì và tải chi tiết từng đề khi bấm chọn!
                   </li>
                 </ol>
 
@@ -1457,6 +1746,41 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                     </div>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/60 p-2.5">
+                    <span className="text-xs font-extrabold text-slate-300 mr-1">Hình thức trả lời:</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingQuestion({ ...editingQuestion, questionType: 'mcq' })
+                      }
+                      className={`rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                        !editingQuestion.questionType ||
+                        editingQuestion.questionType === 'mcq' ||
+                        editingQuestion.questionType === 'multiple_choice'
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Trắc nghiệm (A / B / C / D)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingQuestion({ ...editingQuestion, questionType: 'rewrite' })
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                        editingQuestion.questionType &&
+                        editingQuestion.questionType !== 'mcq' &&
+                        editingQuestion.questionType !== 'multiple_choice'
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      <PenLine className="h-3.5 w-3.5" />
+                      <span>Tự luận · Ghi đáp án &amp; So sánh mẫu</span>
+                    </button>
+                  </div>
+
                   <div>
                     <label className="block text-[11px] font-bold text-slate-400 mb-1">
                       Câu hỏi Tiếng Anh (Hỗ trợ [A]..[D] tìm lỗi sai, (WORD) Word Form, =&gt; viết lại câu)
@@ -1472,6 +1796,36 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                     />
                   </div>
 
+                  {editingQuestion.questionType &&
+                    editingQuestion.questionType !== 'mcq' &&
+                    editingQuestion.questionType !== 'multiple_choice' && (
+                      <div className="rounded-xl border border-cyan-400/45 bg-cyan-950/25 p-3 space-y-1.5">
+                        <label className="block text-xs font-extrabold text-cyan-200">
+                          Đáp án mẫu chấp nhận (Mỗi dòng 1 cách viết đúng — tự động bỏ qua lỗi viết hoa đầu câu &amp; dấu câu cuối câu)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={(editingQuestion.acceptedAnswers || []).join('\n')}
+                          onChange={(e) =>
+                            setEditingQuestion({
+                              ...editingQuestion,
+                              acceptedAnswers: e.target.value.split('\n'),
+                            })
+                          }
+                          placeholder="VD: He asked me if I was free the next day."
+                          className="w-full rounded-lg bg-slate-950 border border-cyan-500/60 px-3 py-2 text-sm font-semibold text-white"
+                        />
+                      </div>
+                    )}
+
+                  <div className="space-y-1">
+                    {editingQuestion.questionType &&
+                      editingQuestion.questionType !== 'mcq' &&
+                      editingQuestion.questionType !== 'multiple_choice' && (
+                        <div className="text-[11px] font-bold text-slate-400">
+                          4 phương án A–D (Không bắt buộc — điền nếu muốn có thêm nút đổi sang trắc nghiệm):
+                        </div>
+                      )}
                   <div className="grid grid-cols-2 gap-2.5">
                     {(['optionA', 'optionB', 'optionC', 'optionD'] as const).map((field, idx) => (
                       <div key={field} className="flex items-center gap-2">
@@ -1503,6 +1857,7 @@ export const QuestionManagerScreen: React.FC<QuestionManagerScreenProps> = ({
                         />
                       </div>
                     ))}
+                  </div>
                   </div>
 
                   <div>

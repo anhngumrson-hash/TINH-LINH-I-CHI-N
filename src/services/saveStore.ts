@@ -1,6 +1,7 @@
 import {
   DEFAULT_ACTIVE_SELECTION,
   DEFAULT_QUESTIONS,
+  isLegacyDemoQuestion,
   normalizeRawQuestionObject,
 } from '../data/questions';
 import {
@@ -288,34 +289,36 @@ export function normalizeSaveData(input: unknown): SaveData {
     activeSelection?: Partial<ActiveTestSelection> & { testNames?: string[] };
   };
 
-  // Migrate or normalize questionBank
+  // Migrate or normalize questionBank (tự động loại bỏ toàn bộ đề demo cũ đã xóa)
   let questionBank: QuestionItem[] = [];
   if (Array.isArray(obj.questionBank) && obj.questionBank.length > 0) {
     obj.questionBank.forEach((raw, idx) => {
       const normalized = normalizeRawQuestionObject(raw as unknown as Record<string, unknown>, idx);
-      if (normalized) questionBank.push(normalized);
+      if (normalized && !isLegacyDemoQuestion(normalized)) {
+        questionBank.push(normalized);
+      }
     });
   }
 
-  // If upgrading from v1 with customQuestions, preserve them under "Bộ Đề Tùy Chỉnh (Bản Cũ)" alongside defaults
-  if (questionBank.length === 0) {
-    questionBank = structuredClone(DEFAULT_QUESTIONS);
-    if (Array.isArray(obj.customQuestions) && obj.customQuestions.length > 0) {
-      const legacyMigrated: QuestionItem[] = [];
-      obj.customQuestions.forEach((raw, idx) => {
-        const normalized = normalizeRawQuestionObject(
-          {
-            ...(raw as Record<string, unknown>),
-            className: 'Bộ Đề Tùy Chỉnh (Bản Cũ)',
-            testName: 'Câu Hỏi Đã Nhập',
-          },
-          idx
-        );
-        if (normalized) legacyMigrated.push(normalized);
-      });
-      if (legacyMigrated.length > 0) {
-        questionBank = [...questionBank, ...legacyMigrated];
+  // If upgrading from v1 with customQuestions, preserve them under "Bộ Đề Tùy Chỉnh (Bản Cũ)"
+  if (questionBank.length === 0 && Array.isArray(obj.customQuestions) && obj.customQuestions.length > 0) {
+    const legacyMigrated: QuestionItem[] = [];
+    obj.customQuestions.forEach((raw, idx) => {
+      const normalized = normalizeRawQuestionObject(
+        {
+          ...(raw as Record<string, unknown>),
+          className: 'Bộ Đề Tùy Chỉnh (Bản Cũ)',
+          testName: 'Câu Hỏi Đã Nhập',
+          source: 'local',
+        },
+        idx
+      );
+      if (normalized && !isLegacyDemoQuestion(normalized)) {
+        legacyMigrated.push(normalized);
       }
+    });
+    if (legacyMigrated.length > 0) {
+      questionBank = legacyMigrated;
     }
   }
 

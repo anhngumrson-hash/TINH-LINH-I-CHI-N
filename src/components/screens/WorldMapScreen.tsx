@@ -11,7 +11,7 @@ import {
 } from '../../services/driveAssetStore';
 import { imagePreloader } from '../../services/imagePreloader';
 import { isRawImageLoaded } from '../../services/transparentSpriteCache';
-import { ActiveTestSelection, BattleStageLaunch, ELEMENT_META, RegionId, SaveData } from '../../types/game';
+import { ActiveTestSelection, BattleStageLaunch, DriveSyncStatus, ELEMENT_META, RegionId, SaveData } from '../../types/game';
 import { MonsterArtwork } from '../art/MonsterArtwork';
 import { StageBackdrop } from '../art/StageBackdrop';
 import { ActiveTestFilterBar } from '../common/ActiveTestSelector';
@@ -20,6 +20,7 @@ import { buildRegionStages, StageSelectModal } from '../world/StageSelectModal';
 
 interface WorldMapScreenProps {
   save: SaveData;
+  driveStatus?: DriveSyncStatus;
   progressVersion: number;
   focusedRegionIndex: number;
   onFocusRegionChange: (idx: number) => void;
@@ -322,6 +323,7 @@ const RegionCardArtwork: React.FC<{
 
 export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
   save,
+  driveStatus,
   progressVersion,
   focusedRegionIndex,
   onFocusRegionChange,
@@ -416,6 +418,8 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
             selection={save.activeSelection}
             questionOrder={save.teaching.questionOrder}
             progressVersion={progressVersion}
+            driveCatalog={driveStatus?.catalog}
+            loadingExamId={driveStatus?.loadingExamId}
             onChangeSelection={onChangeActiveSelection}
             onToggleQuestionOrder={onToggleQuestionOrder}
             onResetProgress={onResetProgress}

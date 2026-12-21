@@ -1,387 +1,63 @@
 import { ActiveTestSelection, QuestionItem } from '../types/game';
 
 /**
- * Ngân hàng đề Tiếng Anh mẫu mặc định (dự phòng khi chưa đặt file /assets/data/questions.csv):
- * - Lớp 9SE1 -> "Ôn tập Unit 4, 5, 6, 7, 8" (16 câu trọn gói đủ các dạng: Trắc nghiệm, Phrasal Verbs, Viết lại câu, Tìm lỗi sai, Word Form)
- * - Lớp 7A (Global Success) -> "Ôn tập Tổng hợp Học kỳ 2"
- * - Lớp 5A (Global Success) -> "Ôn tập Từ vựng & Giao tiếp"
+ * Danh sách ID của các bộ đề demo cũ đã gỡ bỏ (dùng để tự động dọn sạch trong localStorage người dùng cũ).
  */
-export const DEFAULT_QUESTIONS: QuestionItem[] = [
-  // ==================== LỚP 9SE1 · ÔN TẬP UNIT 4, 5, 6, 7, 8 (TRỌN GÓI LIỀN MẠCH) ====================
-  {
-    id: '9se1_rev_01',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 4 • Trắc nghiệm',
-    difficulty: 1,
-    question: 'In the past, people in Viet Nam often lived in ______ families with three or four generations.',
-    optionA: 'extended',
-    optionB: 'nuclear',
-    optionC: 'portable',
-    optionD: 'domestic',
-    correctIndex: 0,
-    explanation: '"Extended family" là đại gia đình nhiều thế hệ sống chung (Unit 4 – Remembering the Past).',
-  },
-  {
-    id: '9se1_rev_02',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 5 • Phrasal Verbs',
-    difficulty: 1,
-    question: 'We had to ______ the camping trip to Ba Vi National Park because of the heavy storm.',
-    optionA: 'put off',
-    optionB: 'look up',
-    optionC: 'turn on',
-    optionD: 'take after',
-    correctIndex: 0,
-    explanation: '"Put off" = postpone (trì hoãn) — cụm động từ trọng tâm thường gặp trong đề thi lớp 9.',
-  },
-  {
-    id: '9se1_rev_03',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 6 • Trắc nghiệm',
-    difficulty: 1,
-    question: 'Vietnamese teenagers today have more freedom to ______ their own career paths than before.',
-    optionA: 'pursue',
-    optionB: 'replace',
-    optionC: 'memorise',
-    optionD: 'depend',
-    correctIndex: 0,
-    explanation: '"Pursue a career / path" nghĩa là theo đuổi sự nghiệp / con đường (Unit 6 – Vietnamese Lifestyle).',
-  },
-  {
-    id: '9se1_rev_04',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Trắc nghiệm',
-    difficulty: 1,
-    question: 'Ha Long Bay is one of the most famous natural ______ in Viet Nam.',
-    optionA: 'wonders',
-    optionB: 'schedules',
-    optionC: 'passengers',
-    optionD: 'souvenirs',
-    correctIndex: 0,
-    explanation: '"Natural wonders" nghĩa là kỳ quan thiên nhiên (Unit 7 – Natural Wonders of the World).',
-  },
-  {
-    id: '9se1_rev_05',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Trắc nghiệm',
-    difficulty: 1,
-    question: 'We booked a ______ holiday so that flights, hotel, and meals were all included.',
-    optionA: 'package',
-    optionB: 'domestic',
-    optionC: 'self-guided',
-    optionD: 'smooth',
-    correctIndex: 0,
-    explanation: '"Package holiday" là kỳ nghỉ trọn gói bao gồm vé máy bay, khách sạn và ăn uống (Unit 8 – Tourism).',
-  },
-  {
-    id: '9se1_rev_06',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Trắc nghiệm',
-    difficulty: 1,
-    question: 'The tour guide ______ showed us around Hoi An Ancient Town spoke fluent English.',
-    optionA: 'which',
-    optionB: 'who',
-    optionC: 'whose',
-    optionD: 'where',
-    correctIndex: 1,
-    explanation: 'Đại từ quan hệ thay cho danh từ chỉ người "The tour guide" làm chủ ngữ -> dùng "who".',
-  },
-  {
-    id: '9se1_rev_07',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 5 • Phrasal Verbs',
-    difficulty: 2,
-    question: 'Before visiting a new country, tourists should ______ local customs and traditions online.',
-    optionA: 'find out about',
-    optionB: 'run out of',
-    optionC: 'cut down on',
-    optionD: 'get over with',
-    correctIndex: 0,
-    explanation: '"Find out about" nghĩa là tìm hiểu thông tin về điều gì đó.',
-  },
-  {
-    id: '9se1_rev_08',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Viết lại câu',
-    difficulty: 2,
-    question: '"Are you going to visit Phong Nha Cave next month?" Nam asked Mai. => Nam asked Mai ______.',
-    optionA: 'if she was going to visit Phong Nha Cave the following month',
-    optionB: 'if was she going to visit Phong Nha Cave next month',
-    optionC: 'whether she is going to visit Phong Nha Cave the next month',
-    optionD: 'that she was going to visit Phong Nha Cave the following month',
-    correctIndex: 0,
-    explanation: 'Câu tường thuật Yes/No: S + asked + O + if/whether + S + V (lùi thì "are going" -> "was going", đổi "next month" -> "the following month").',
-  },
-  {
-    id: '9se1_rev_09',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Viết lại câu',
-    difficulty: 2,
-    question: 'That is the homestay. Its view overlooks the terraced rice fields in Sa Pa. => That is the homestay ______.',
-    optionA: 'whose view overlooks the terraced rice fields in Sa Pa',
-    optionB: 'which view overlooks the terraced rice fields in Sa Pa',
-    optionC: 'who view overlooks the terraced rice fields in Sa Pa',
-    optionD: 'where its view overlooks the terraced rice fields in Sa Pa',
-    correctIndex: 0,
-    explanation: 'Dùng đại từ quan hệ sở hữu "whose + danh từ" ("whose view") để thay cho "Its view".',
-  },
-  {
-    id: '9se1_rev_10',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Tìm lỗi sai',
-    difficulty: 2,
-    question: 'The guide [A] asked us [B] if [C] did we see any rare animals [D] in the national park.',
-    optionA: 'asked us',
-    optionB: 'if',
-    optionC: 'did we see',
-    optionD: 'in the national park',
-    correctIndex: 2,
-    explanation: 'Lỗi ở [C]: Trong câu tường thuật không đảo trợ động từ "did" lên trước chủ ngữ. Sửa "did we see" thành "we saw".',
-  },
-  {
-    id: '9se1_rev_11',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Tìm lỗi sai',
-    difficulty: 2,
-    question: 'The museum [A] who we [B] visited last Sunday [C] has an amazing collection [D] of ancient ceramics.',
-    optionA: 'who',
-    optionB: 'visited last Sunday',
-    optionC: 'has an amazing collection',
-    optionD: 'of ancient ceramics',
-    correctIndex: 0,
-    explanation: 'Lỗi ở [A]: "The museum" là danh từ chỉ vật/địa điểm làm tân ngữ cho "visited" -> phải dùng "which" hoặc "that", không dùng "who".',
-  },
-  {
-    id: '9se1_rev_12',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Word Form',
-    difficulty: 2,
-    question: 'Strict laws are necessary for the ______ of endangered coral reefs. (CONSERVE)',
-    optionA: 'conservation',
-    optionB: 'conserve',
-    optionC: 'conservative',
-    optionD: 'conservatively',
-    correctIndex: 0,
-    explanation: 'Sau mạo từ "the" và trước giới từ "of" cần danh từ -> "conservation" (sự bảo tồn).',
-  },
-  {
-    id: '9se1_rev_13',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Word Form',
-    difficulty: 2,
-    question: 'Local people in Hoi An are famous for their warmth and ______. (HOSPITAL)',
-    optionA: 'hospitality',
-    optionB: 'hospitable',
-    optionC: 'hospitalize',
-    optionD: 'hospitably',
-    correctIndex: 0,
-    explanation: 'Cấu trúc song song "their warmth and + danh từ" -> "hospitality" (lòng hiếu khách).',
-  },
-  {
-    id: '9se1_rev_14',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Viết lại câu',
-    difficulty: 3,
-    question: '"Does Mount Fansipan have the highest peak in Indochina?" the tourist asked the guide. => The tourist asked the guide ______.',
-    optionA: 'whether Mount Fansipan had the highest peak in Indochina',
-    optionB: 'if Mount Fansipan has the highest peak in Indochina',
-    optionC: 'whether did Mount Fansipan have the highest peak in Indochina',
-    optionD: 'if Mount Fansipan having the highest peak in Indochina',
-    correctIndex: 0,
-    explanation: 'Tường thuật câu hỏi Yes/No với "Does": bỏ trợ động từ "does", đưa về trật tự khẳng định và lùi thì Hiện tại đơn -> Quá khứ đơn ("had").',
-  },
-  {
-    id: '9se1_rev_15',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 7 • Tìm lỗi sai',
-    difficulty: 3,
-    question: 'Although [A] the weather was [B] extremely cold, [C] but the explorers still reached [D] the mountain peak.',
-    optionA: 'the weather was',
-    optionB: 'extremely cold',
-    optionC: 'but',
-    optionD: 'the mountain peak',
-    correctIndex: 2,
-    explanation: 'Lỗi ở [C]: Đã dùng "Although" (mặc dù) thì tuyệt đối không dùng thêm "but" trong cùng một câu.',
-  },
-  {
-    id: '9se1_rev_16',
-    className: 'Lớp 9SE1',
-    testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
-    section: 'Unit 8 • Word Form',
-    difficulty: 3,
-    question: 'We had an ______ boat trip along the Mekong Delta last summer. (FORGET)',
-    optionA: 'forgettable',
-    optionB: 'unforgettable',
-    optionC: 'forgetful',
-    optionD: 'unforgettably',
-    correctIndex: 1,
-    explanation: 'Trước danh từ "boat trip" cần tính từ mang nghĩa tích cực "không thể nào quên" -> "unforgettable".',
-  },
+export const LEGACY_DEMO_QUESTION_IDS = new Set<string>([
+  '9se1_rev_01', '9se1_rev_02', '9se1_rev_03', '9se1_rev_04',
+  '9se1_rev_05', '9se1_rev_06', '9se1_rev_07', '9se1_rev_08',
+  '9se1_rev_09', '9se1_rev_10', '9se1_rev_11', '9se1_rev_12',
+  '9se1_rev_13', '9se1_rev_14', '9se1_rev_15', '9se1_rev_16',
+  '7a_rev_01', '7a_rev_02', '7a_rev_03', '7a_rev_04', '7a_rev_05', '7a_rev_06',
+  '5a_u1_01', '5a_u1_02', '5a_u1_03', '5a_u1_04',
+]);
 
-  // ==================== LỚP 7A (GLOBAL SUCCESS) · ÔN TẬP TỔNG HỢP HỌC KỲ 2 ====================
-  {
-    id: '7a_rev_01',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Từ vựng • Energy',
-    difficulty: 1,
-    question: 'Solar energy and wind energy are examples of ______ energy sources.',
-    optionA: 'renewable',
-    optionB: 'non-renewable',
-    optionC: 'limited',
-    optionD: 'polluted',
-    correctIndex: 0,
-    explanation: 'Năng lượng mặt trời và gió là nguồn năng lượng tái tạo ("renewable energy sources" – Global Success 7).',
-  },
-  {
-    id: '7a_rev_02',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Ngữ pháp • V-ing',
-    difficulty: 1,
-    question: 'My sister enjoys ______ English songs in her free time.',
-    optionA: 'listen to',
-    optionB: 'to listen',
-    optionC: 'listening to',
-    optionD: 'listened to',
-    correctIndex: 2,
-    explanation: 'Sau động từ chỉ sở thích "enjoy" ta luôn dùng V-ing: "enjoy listening to".',
-  },
-  {
-    id: '7a_rev_03',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Viết lại câu',
-    difficulty: 2,
-    question: 'The film was very gripping, so we watched it until the end. => Because ______.',
-    optionA: 'the film was very gripping, we watched it until the end',
-    optionB: 'the film was very gripping, so we watched it until the end',
-    optionC: 'of the film was gripping, we watched it until the end',
-    optionD: 'we watched it until the end, the film was gripping',
-    correctIndex: 0,
-    explanation: 'Chuyển từ "so" sang "Because": đưa "Because" lên mệnh đề nguyên nhân và bỏ "so" ở mệnh đề kết quả.',
-  },
-  {
-    id: '7a_rev_04',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Tìm lỗi sai',
-    difficulty: 2,
-    question: 'You [A] shouldn’t [B] to eat too much fast food [C] because it is harmful [D] for your health.',
-    optionA: 'shouldn’t',
-    optionB: 'to eat',
-    optionC: 'because it is harmful',
-    optionD: 'for your health',
-    correctIndex: 1,
-    explanation: 'Lỗi ở [B]: Sau động từ khuyết thiếu "should/shouldn’t" dùng động từ nguyên mẫu không "to" ("eat").',
-  },
-  {
-    id: '7a_rev_05',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Word Form',
-    difficulty: 3,
-    question: 'Students join volunteer activities to help the local ______. (COMMUNE)',
-    optionA: 'community',
-    optionB: 'communicate',
-    optionC: 'communicative',
-    optionD: 'communicator',
-    correctIndex: 0,
-    explanation: 'Cụm từ chuẩn "local community" (cộng đồng địa phương – Unit Community Service).',
-  },
-  {
-    id: '7a_rev_06',
-    className: 'Lớp 7A (Global Success)',
-    testName: 'Ôn tập Tổng hợp Học kỳ 2',
-    section: 'Thì động từ',
-    difficulty: 2,
-    question: 'Last weekend, my family ______ Ha Long Bay and took many photos.',
-    optionA: 'visit',
-    optionB: 'visits',
-    optionC: 'visited',
-    optionD: 'visiting',
-    correctIndex: 2,
-    explanation: 'Dấu hiệu quá khứ "Last weekend" -> chia thì Quá khứ đơn "visited".',
-  },
+export function isLegacyDemoQuestion(q: Pick<QuestionItem, 'id' | 'source'>): boolean {
+  return q.source === 'default' || LEGACY_DEMO_QUESTION_IDS.has(q.id);
+}
 
-  // ==================== LỚP 5A (GLOBAL SUCCESS) · TỪ VỰNG & GIAO TIẾP ====================
-  {
-    id: '5a_u1_01',
-    className: 'Lớp 5A (Global Success)',
-    testName: 'Ôn tập Từ vựng & Giao tiếp',
-    section: 'Từ vựng • Animals',
-    difficulty: 1,
-    question: 'What animal has a very long neck and eats leaves from tall trees?',
-    optionA: 'Elephant',
-    optionB: 'Giraffe',
-    optionC: 'Monkey',
-    optionD: 'Tiger',
-    correctIndex: 1,
-    explanation: '"Giraffe" là con hươu cao cổ — loài vật có cổ rất dài và ăn lá trên cây cao.',
-  },
-  {
-    id: '5a_u1_02',
-    className: 'Lớp 5A (Global Success)',
-    testName: 'Ôn tập Từ vựng & Giao tiếp',
-    section: 'Từ vựng • Daily Routine',
-    difficulty: 1,
-    question: 'I usually ______ my teeth at six thirty every morning.',
-    optionA: 'wash',
-    optionB: 'brush',
-    optionC: 'watch',
-    optionD: 'play',
-    correctIndex: 1,
-    explanation: 'Cụm từ đúng là "brush my teeth" (đánh răng).',
-  },
-  {
-    id: '5a_u1_03',
-    className: 'Lớp 5A (Global Success)',
-    testName: 'Ôn tập Từ vựng & Giao tiếp',
-    section: 'Giao tiếp • Frequency',
-    difficulty: 2,
-    question: 'How often do you have English? — I have it ______ a week: Monday, Wednesday, and Friday.',
-    optionA: 'once',
-    optionB: 'twice',
-    optionC: 'three times',
-    optionD: 'four times',
-    correctIndex: 2,
-    explanation: 'Thứ Hai, Thứ Tư và Thứ Sáu là 3 buổi mỗi tuần ("three times a week").',
-  },
-  {
-    id: '5a_u1_04',
-    className: 'Lớp 5A (Global Success)',
-    testName: 'Ôn tập Từ vựng & Giao tiếp',
-    section: 'Giao tiếp • Directions',
-    difficulty: 3,
-    question: 'Excuse me, how can I get to the post office? — Go straight ahead and ______ at the traffic lights.',
-    optionA: 'turn left',
-    optionB: 'climb up',
-    optionC: 'sit down',
-    optionD: 'wake up',
-    correctIndex: 0,
-    explanation: 'Mẫu câu chỉ đường Global Success 5: "Go straight ahead and turn left/right".',
-  },
-];
+/**
+ * Không cài sẵn đề demo — toàn bộ kho đề lấy trực tiếp từ Google Drive hoặc file giáo viên tự nhập.
+ */
+export const DEFAULT_QUESTIONS: QuestionItem[] = [];
 
 export const DEFAULT_ACTIVE_SELECTION: ActiveTestSelection = {
-  className: 'Lớp 9SE1',
-  testName: 'Ôn tập Unit 4, 5, 6, 7, 8',
+  className: '',
+  testName: '',
 };
+
+/**
+ * Quy đổi ngày tạo (createdAt) / ngày cập nhật (updatedAt) sang mốc mili-giây để sắp xếp đề mới nhất lên đầu.
+ * Nếu createdAt là ngày thuần (YYYY-MM-DD) và updatedAt trùng ngày đó, ưu tiên giờ chi tiết của updatedAt.
+ */
+export function getExamDateTimestamp(createdAt?: string, updatedAt?: string): number {
+  const c = typeof createdAt === 'string' ? createdAt.trim() : '';
+  const u = typeof updatedAt === 'string' ? updatedAt.trim() : '';
+  const uMs = u ? Date.parse(u) : NaN;
+  const cMs = c ? Date.parse(c) : NaN;
+
+  if (c && /^\d{4}-\d{2}-\d{2}$/.test(c) && u && u.startsWith(c) && Number.isFinite(uMs)) {
+    return uMs;
+  }
+  if (Number.isFinite(cMs)) return cMs;
+  if (Number.isFinite(uMs)) return uMs;
+  return 0;
+}
+
+/**
+ * Định dạng ngày tạo đề ngắn gọn theo chuẩn DD/MM/YYYY cho giao diện chọn đề.
+ */
+export function formatExamDateLabel(createdAt?: string, updatedAt?: string): string {
+  const raw = (createdAt && createdAt.trim()) || (updatedAt && updatedAt.trim()) || '';
+  if (!raw) return '';
+  const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) {
+    return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+  }
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleDateString('vi-VN');
+}
 
 export function getSelectionKey(selection: ActiveTestSelection): string {
   return `${selection.className}::${selection.testName}`;
@@ -394,16 +70,75 @@ export function filterQuestionsBySelection(
   bank: QuestionItem[],
   selection: ActiveTestSelection
 ): QuestionItem[] {
+  if (bank.length === 0) return [];
+  if (!selection.className && !selection.testName) return bank;
   const byClass = bank.filter((q) => q.className === selection.className);
   const byTest = byClass.filter((q) => q.testName === selection.testName);
 
   if (byTest.length > 0) return byTest;
   if (byClass.length > 0) return byClass;
-  return bank.length > 0 ? bank : DEFAULT_QUESTIONS;
+  return [];
 }
 
 export function getQuestionOptions(q: QuestionItem): [string, string, string, string] {
   return [q.optionA, q.optionB, q.optionC, q.optionD];
+}
+
+/**
+ * Kiểm tra câu hỏi có đủ các phương án trắc nghiệm (ít nhất 2 lựa chọn không rỗng) hay không.
+ */
+export function hasMcqOptions(q: QuestionItem): boolean {
+  const nonEmpty = [q.optionA, q.optionB, q.optionC, q.optionD].filter(
+    (opt) => typeof opt === 'string' && opt.trim().length > 0
+  );
+  return nonEmpty.length >= 2;
+}
+
+/**
+ * Nhận diện câu hỏi dạng tự luận / phải ghi đáp án (rewrite, fill_blank, word_form, word_bank, short_answer, written...)
+ * hoặc câu có danh sách đáp án mẫu `acceptedAnswers` / không có phương án A–D.
+ */
+export function isWrittenQuestion(q: QuestionItem): boolean {
+  const qType = q.questionType?.trim().toLowerCase();
+  if (qType && qType !== 'mcq' && qType !== 'multiple_choice') {
+    return true;
+  }
+  if (Array.isArray(q.acceptedAnswers) && q.acceptedAnswers.some((a) => a.trim().length > 0)) {
+    return true;
+  }
+  if (!hasMcqOptions(q)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Trả về danh sách các đáp án mẫu chuẩn của câu hỏi (ưu tiên `acceptedAnswers`, kèm đáp án đúng chính `options[correctIndex]`).
+ */
+export function getModelAnswers(q: QuestionItem): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const pushClean = (raw?: string) => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  };
+
+  if (Array.isArray(q.acceptedAnswers)) {
+    for (const ans of q.acceptedAnswers) {
+      pushClean(ans);
+    }
+  }
+  const opts = getQuestionOptions(q);
+  pushClean(opts[q.correctIndex]);
+  if (result.length === 0) {
+    pushClean(opts.find((o) => o.trim().length > 0));
+  }
+  return result;
 }
 
 /**
@@ -497,22 +232,35 @@ export function decodeMultilineText(raw?: string): string | undefined {
 export function applyGroupInheritance(questions: QuestionItem[]): QuestionItem[] {
   const groupCache = new Map<
     string,
-    { passage?: string; audioUrl?: string; transcript?: string }
+    {
+      passage?: string;
+      wordBank?: string[];
+      audioUrl?: string;
+      transcript?: string;
+      imageUrl?: string;
+    }
   >();
 
   return questions.map((q) => {
     const groupId = q.groupId?.trim() || undefined;
     const passage = decodeMultilineText(q.passage);
-    const audioUrl = q.audioUrl?.trim() || undefined;
+    const wordBank =
+      Array.isArray(q.wordBank) && q.wordBank.length > 0
+        ? q.wordBank.map((w) => String(w ?? '').trim()).filter(Boolean)
+        : undefined;
+    const audioUrl = sanitizeExternalMediaUrl(q.audioUrl);
     const transcript = decodeMultilineText(q.transcript);
+    const imageUrl = sanitizeExternalMediaUrl(q.imageUrl);
 
     if (!groupId) {
       return {
         ...q,
         groupId: undefined,
         passage,
+        wordBank: wordBank && wordBank.length > 0 ? wordBank : undefined,
         audioUrl,
         transcript,
+        imageUrl,
       };
     }
 
@@ -520,23 +268,408 @@ export function applyGroupInheritance(questions: QuestionItem[]): QuestionItem[]
     const cached = groupCache.get(scopeKey) || {};
 
     const resolvedPassage = passage ?? cached.passage;
+    const resolvedWordBank =
+      wordBank && wordBank.length > 0 ? wordBank : cached.wordBank;
     const resolvedAudioUrl = audioUrl ?? cached.audioUrl;
     const resolvedTranscript = transcript ?? cached.transcript;
+    const resolvedImageUrl = imageUrl ?? cached.imageUrl;
 
     groupCache.set(scopeKey, {
       passage: resolvedPassage,
+      wordBank: resolvedWordBank,
       audioUrl: resolvedAudioUrl,
       transcript: resolvedTranscript,
+      imageUrl: resolvedImageUrl,
     });
 
     return {
       ...q,
       groupId,
       passage: resolvedPassage,
+      wordBank: resolvedWordBank,
       audioUrl: resolvedAudioUrl,
       transcript: resolvedTranscript,
+      imageUrl: resolvedImageUrl,
     };
   });
+}
+
+/**
+ * Kiểm tra & làm sạch URL media (audioUrl / imageUrl) từ JSON/CSV bên ngoài:
+ * - Giữ nguyên "TTS", đường dẫn tương đối (/assets/...), và tên file Drive (vd: u7_track1.mp3)
+ * - Chặn tuyệt đối các scheme nguy hiểm (javascript:, data:, vbscript:, file:)
+ */
+export function sanitizeExternalMediaUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.toUpperCase() === 'TTS') return 'TTS';
+  // Chặn protocol-relative hoặc scheme nguy hiểm
+  if (trimmed.startsWith('//')) return undefined;
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme !== 'http' && scheme !== 'https') {
+      return undefined;
+    }
+  }
+  return trimmed;
+}
+
+interface MrSonExamAudio {
+  src?: string;
+  fallbackTts?: boolean;
+}
+
+interface MrSonExamGroup {
+  id?: string;
+  title?: string;
+  passage?: string;
+  wordBank?: unknown;
+  transcript?: string;
+  audio?: MrSonExamAudio | null;
+  image?: string;
+  media?: { image?: string; audio?: string } | null;
+}
+
+interface MrSonExamQuestion {
+  id?: string | number;
+  section?: string;
+  skill?: string;
+  type?: string;
+  prompt?: string;
+  question?: string;
+  options?: unknown[];
+  optionA?: string;
+  optionB?: string;
+  optionC?: string;
+  optionD?: string;
+  answerIndex?: number | string;
+  correctIndex?: number | string;
+  acceptedAnswers?: unknown;
+  correctAnswer?: string;
+  answer?: string;
+  difficulty?: number | string;
+  isBoss?: boolean;
+  explanationVi?: string;
+  explanation?: string;
+  evidence?: string;
+  groupId?: string | null;
+  passage?: string;
+  wordBank?: unknown;
+  transcript?: string;
+  audio?: MrSonExamAudio | null;
+  audioUrl?: string;
+  imageUrl?: string;
+  media?: { image?: string; audio?: string } | null;
+}
+
+interface MrSonExamData {
+  schema?: string;
+  schemaVersion?: string;
+  meta?: {
+    id?: string;
+    schema?: string;
+    className?: string;
+    testName?: string;
+    title?: string;
+    createdAt?: string;
+  };
+  groups?: Record<string, MrSonExamGroup> | MrSonExamGroup[];
+  questions?: MrSonExamQuestion[];
+}
+
+export function isMrSonExamV1(data: unknown): data is MrSonExamData {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const obj = data as Record<string, unknown>;
+  if (!Array.isArray(obj.questions)) return false;
+  const meta =
+    obj.meta && typeof obj.meta === 'object' && !Array.isArray(obj.meta)
+      ? (obj.meta as Record<string, unknown>)
+      : null;
+
+  if (obj.schema === 'mrson-exam-v1' || meta?.schema === 'mrson-exam-v1') {
+    return true;
+  }
+  if (meta && ('className' in meta || 'testName' in meta || 'id' in meta)) {
+    return true;
+  }
+  if (obj.groups && typeof obj.groups === 'object') {
+    return true;
+  }
+  const first = obj.questions[0];
+  if (first && typeof first === 'object' && !Array.isArray(first)) {
+    const f = first as Record<string, unknown>;
+    if ('prompt' in f && ('answerIndex' in f || 'explanationVi' in f || 'isBoss' in f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeWordBank(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .map((item) => (typeof item === 'string' || typeof item === 'number' ? String(item).trim() : ''))
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+}
+
+function normalizeAcceptedAnswers(raw: unknown): string[] | undefined {
+  const list: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' || typeof item === 'number') {
+        const s = String(item).trim();
+        if (s) list.push(s);
+      }
+    }
+  } else if (typeof raw === 'string' && raw.trim()) {
+    const parts = raw
+      .split(/\r?\n|\s*\|\|\s*|\s*\|\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    list.push(...parts);
+  }
+  if (list.length === 0) return undefined;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const k = item.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      deduped.push(item);
+    }
+  }
+  return deduped.length > 0 ? deduped : undefined;
+}
+
+export interface ParseMrSonOptions {
+  fallbackClassName?: string;
+  fallbackTestName?: string;
+  createdAt?: string;
+  source?: QuestionItem['source'];
+  sourceFileId?: string;
+  usedIds?: Set<string>;
+}
+
+/**
+ * Chuyển đổi file JSON chuẩn `mrson-exam-v1` sang mảng `QuestionItem[]` của Tinh Linh Đại Chiến:
+ * - Gộp toàn bộ `data.questions` vào 1 `className` (`data.meta.className`) & 1 `testName` (`data.meta.testName`).
+ * - Kế thừa đầy đủ `passage`, `wordBank`, `transcript`, `audio.src` / `fallbackTts -> "TTS"`, `image` từ `data.groups[q.groupId]`.
+ * - Luôn giữ 4 đáp án A–D cho mọi dạng câu hỏi (rewrite, word_form, word_bank, fill_blank...) để 50/50 chạy ổn định.
+ */
+export function parseMrSonJsonToQuizCatcher(
+  data: unknown,
+  options: ParseMrSonOptions = {}
+): QuestionItem[] {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const doc = data as MrSonExamData;
+  const rawQuestions = Array.isArray(doc.questions) ? doc.questions : [];
+  if (rawQuestions.length === 0) return [];
+
+  const meta = doc.meta && typeof doc.meta === 'object' ? doc.meta : {};
+  const metaId = typeof meta.id === 'string' && meta.id.trim() ? meta.id.trim() : '';
+  const createdAt =
+    (typeof meta.createdAt === 'string' && meta.createdAt.trim()) ||
+    (options.createdAt && options.createdAt.trim()) ||
+    undefined;
+  const className =
+    (typeof meta.className === 'string' && meta.className.trim()) ||
+    (options.fallbackClassName || '').trim() ||
+    'Google Drive';
+  const testName =
+    (typeof meta.testName === 'string' && meta.testName.trim()) ||
+    (typeof meta.title === 'string' && meta.title.trim()) ||
+    (options.fallbackTestName || '').trim() ||
+    'Bài kiểm tra mới';
+
+  // Chuẩn hóa bảng tra cứu groups (hỗ trợ cả Record<string, Group> chuẩn và Array<Group>)
+  const groupMap = new Map<string, MrSonExamGroup>();
+  if (doc.groups) {
+    if (Array.isArray(doc.groups)) {
+      for (const g of doc.groups) {
+        if (g && typeof g === 'object' && typeof g.id === 'string' && g.id.trim()) {
+          groupMap.set(g.id.trim(), g);
+        }
+      }
+    } else if (typeof doc.groups === 'object') {
+      for (const [k, v] of Object.entries(doc.groups)) {
+        if (v && typeof v === 'object') {
+          groupMap.set(k.trim(), v);
+        }
+      }
+    }
+  }
+
+  const usedIds = options.usedIds ?? new Set<string>();
+  const parsed: QuestionItem[] = [];
+
+  for (let i = 0; i < rawQuestions.length; i++) {
+    const q = rawQuestions[i];
+    if (!q || typeof q !== 'object') continue;
+
+    const promptText =
+      (typeof q.prompt === 'string' && q.prompt.trim()) ||
+      (typeof q.question === 'string' && q.question.trim()) ||
+      '';
+    if (!promptText) continue;
+
+    let optionA = typeof q.optionA === 'string' ? q.optionA.trim() : '';
+    let optionB = typeof q.optionB === 'string' ? q.optionB.trim() : '';
+    let optionC = typeof q.optionC === 'string' ? q.optionC.trim() : '';
+    let optionD = typeof q.optionD === 'string' ? q.optionD.trim() : '';
+
+    if (Array.isArray(q.options) && q.options.length > 0) {
+      optionA = String(q.options[0] ?? '').trim();
+      optionB = String(q.options[1] ?? '').trim();
+      optionC = String(q.options[2] ?? '').trim();
+      optionD = String(q.options[3] ?? '').trim();
+    }
+
+    const questionType =
+      typeof q.type === 'string' && q.type.trim() ? q.type.trim().toLowerCase() : undefined;
+
+    let acceptedAnswers = normalizeAcceptedAnswers(q.acceptedAnswers);
+    if (!acceptedAnswers) {
+      const fallbackTextAns =
+        (typeof q.correctAnswer === 'string' && q.correctAnswer.trim()) ||
+        (typeof q.answer === 'string' &&
+        q.answer.trim() &&
+        parseCorrectIndex(q.answer) === -1
+          ? q.answer.trim()
+          : '');
+      if (fallbackTextAns) {
+        acceptedAnswers = normalizeAcceptedAnswers(fallbackTextAns);
+      }
+    }
+
+    const hasAnyOption = Boolean(optionA || optionB || optionC || optionD);
+    if (!hasAnyOption && (!acceptedAnswers || acceptedAnswers.length === 0)) continue;
+
+    if (!hasAnyOption && acceptedAnswers && acceptedAnswers.length > 0) {
+      optionA = acceptedAnswers[0];
+    }
+
+    const rawAnswer = q.answerIndex !== undefined ? q.answerIndex : q.correctIndex;
+    let correctIndex = parseCorrectIndex(rawAnswer);
+    if (correctIndex === -1) {
+      if (acceptedAnswers && acceptedAnswers.length > 0) {
+        const optsCheck = [optionA, optionB, optionC, optionD];
+        const matchedOptIdx = optsCheck.findIndex(
+          (o) => o && acceptedAnswers!.some((a) => a.toLowerCase() === o.toLowerCase())
+        );
+        correctIndex = (matchedOptIdx >= 0 ? matchedOptIdx : 0) as 0 | 1 | 2 | 3;
+      } else {
+        continue;
+      }
+    }
+
+    const rawQId =
+      q.id !== undefined && q.id !== null && String(q.id).trim() !== ''
+        ? String(q.id).trim()
+        : `q${i + 1}`;
+    const baseId =
+      metaId && !rawQId.startsWith(`${metaId}_`) ? `${metaId}_${rawQId}` : rawQId;
+    let uniqueId = baseId;
+    if (usedIds.has(uniqueId)) {
+      uniqueId = `${baseId}_${i + 1}`;
+    }
+    usedIds.add(uniqueId);
+
+    const skill =
+      typeof q.skill === 'string' && q.skill.trim() ? q.skill.trim() : undefined;
+    const section =
+      (typeof q.section === 'string' && q.section.trim()) || skill || 'Trắc nghiệm';
+
+    const difficulty: 1 | 2 | 3 =
+      q.isBoss === true ? 3 : parseDifficulty(q.difficulty);
+
+    const opts = [optionA, optionB, optionC, optionD];
+    const primaryAnswerText = acceptedAnswers?.[0] || opts[correctIndex];
+    const explanation =
+      (typeof q.explanationVi === 'string' && q.explanationVi.trim()) ||
+      (typeof q.explanation === 'string' && q.explanation.trim()) ||
+      `Đáp án đúng là: ${primaryAnswerText}.`;
+
+    const evidence =
+      typeof q.evidence === 'string' && q.evidence.trim()
+        ? q.evidence.trim()
+        : undefined;
+
+    const groupId =
+      typeof q.groupId === 'string' && q.groupId.trim()
+        ? q.groupId.trim()
+        : undefined;
+    const group = groupId ? groupMap.get(groupId) : undefined;
+
+    const passage = decodeMultilineText(
+      (typeof group?.passage === 'string' && group.passage.trim() ? group.passage : undefined) ??
+        (typeof q.passage === 'string' ? q.passage : undefined)
+    );
+
+    const wordBank = normalizeWordBank(group?.wordBank) ?? normalizeWordBank(q.wordBank);
+
+    const transcript = decodeMultilineText(
+      (typeof group?.transcript === 'string' && group.transcript.trim()
+        ? group.transcript
+        : undefined) ?? (typeof q.transcript === 'string' ? q.transcript : undefined)
+    );
+
+    // Ưu tiên audio từ group.audio -> q.audio -> q.audioUrl; fallbackTts === true -> "TTS"
+    const audioSourceObj = group?.audio ?? q.audio;
+    let audioUrl: string | undefined;
+    const rawAudioSrc =
+      (typeof audioSourceObj?.src === 'string' && audioSourceObj.src.trim()) ||
+      (typeof q.media?.audio === 'string' && q.media.audio.trim()) ||
+      (typeof q.audioUrl === 'string' && q.audioUrl.trim()) ||
+      '';
+    if (rawAudioSrc) {
+      audioUrl = sanitizeExternalMediaUrl(rawAudioSrc);
+    } else if (audioSourceObj?.fallbackTts === true) {
+      audioUrl = 'TTS';
+    }
+
+    // Ưu tiên ảnh riêng của câu hỏi q.media?.image (hoặc q.imageUrl), sau đó fallback sang g.image
+    const imageUrl = sanitizeExternalMediaUrl(
+      (typeof q.media?.image === 'string' && q.media.image.trim() ? q.media.image : undefined) ??
+        (typeof q.imageUrl === 'string' && q.imageUrl.trim() ? q.imageUrl : undefined) ??
+        (typeof group?.image === 'string' && group.image.trim() ? group.image : undefined) ??
+        (typeof group?.media?.image === 'string' && group.media.image.trim()
+          ? group.media.image
+          : undefined)
+    );
+
+    parsed.push({
+      id: uniqueId,
+      className,
+      testName,
+      section,
+      skill,
+      questionType,
+      difficulty,
+      question: promptText,
+      optionA,
+      optionB,
+      optionC,
+      optionD,
+      correctIndex,
+      acceptedAnswers,
+      explanation,
+      evidence,
+      groupId,
+      passage,
+      wordBank,
+      audioUrl,
+      transcript,
+      imageUrl,
+      source: options.source,
+      sourceFileId: options.sourceFileId,
+      createdAt,
+    });
+  }
+
+  return applyGroupInheritance(parsed);
 }
 
 /**
@@ -609,7 +742,7 @@ export function parseQuestionsFromCsv(raw: string): { questions: QuestionItem[];
       const explanation = getCell(colExplain);
       const groupId = getCell(colGroupId) || undefined;
       const passage = decodeMultilineText(getCell(colPassage));
-      const audioUrl = getCell(colAudioUrl) || undefined;
+      const audioUrl = sanitizeExternalMediaUrl(getCell(colAudioUrl));
       const transcript = decodeMultilineText(getCell(colTranscript));
 
       const correctIndex = parseCorrectIndex(rawCorrect);
@@ -688,17 +821,40 @@ export function normalizeRawQuestionObject(item: Record<string, unknown>, idx: n
   let optionC = typeof item.optionC === 'string' ? item.optionC.trim() : '';
   let optionD = typeof item.optionD === 'string' ? item.optionD.trim() : '';
 
-  if (Array.isArray(item.options) && item.options.length === 4) {
+  if (Array.isArray(item.options) && item.options.length > 0) {
     optionA = String(item.options[0] ?? '').trim();
     optionB = String(item.options[1] ?? '').trim();
     optionC = String(item.options[2] ?? '').trim();
     optionD = String(item.options[3] ?? '').trim();
   }
 
-  if (!optionA && !optionB && !optionC && !optionD) return null;
+  const questionType =
+    typeof item.questionType === 'string' && item.questionType.trim()
+      ? item.questionType.trim().toLowerCase()
+      : typeof item.type === 'string' && item.type.trim()
+        ? item.type.trim().toLowerCase()
+        : undefined;
 
-  const correctIndex = parseCorrectIndex(item.correctIndex);
-  if (correctIndex === -1) return null;
+  const acceptedAnswers = normalizeAcceptedAnswers(
+    item.acceptedAnswers ?? item.correctAnswer
+  );
+
+  const hasAnyOption = Boolean(optionA || optionB || optionC || optionD);
+  if (!hasAnyOption && (!acceptedAnswers || acceptedAnswers.length === 0)) return null;
+  if (!hasAnyOption && acceptedAnswers && acceptedAnswers.length > 0) {
+    optionA = acceptedAnswers[0];
+  }
+
+  let correctIndex = parseCorrectIndex(
+    item.correctIndex !== undefined ? item.correctIndex : item.answerIndex
+  );
+  if (correctIndex === -1) {
+    if (acceptedAnswers && acceptedAnswers.length > 0) {
+      correctIndex = 0;
+    } else {
+      return null;
+    }
+  }
 
   const rawSource =
     item.source === 'google_drive' || item.source === 'local' || item.source === 'default'
@@ -706,6 +862,12 @@ export function normalizeRawQuestionObject(item: Record<string, unknown>, idx: n
       : undefined;
 
   const opts = [optionA, optionB, optionC, optionD];
+  const primaryAnswerText = acceptedAnswers?.[0] || opts[correctIndex];
+  const explanationText =
+    (typeof item.explanation === 'string' && item.explanation.trim()) ||
+    (typeof item.explanationVi === 'string' && item.explanationVi.trim()) ||
+    `Đáp án đúng là: ${primaryAnswerText}.`;
+
   return {
     id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `q_${Date.now()}_${idx}`,
     className:
@@ -719,41 +881,69 @@ export function normalizeRawQuestionObject(item: Record<string, unknown>, idx: n
     section:
       typeof item.section === 'string' && item.section.trim()
         ? item.section.trim()
-        : 'Trắc nghiệm',
-    difficulty: parseDifficulty(item.difficulty),
+        : typeof item.skill === 'string' && item.skill.trim()
+          ? item.skill.trim()
+          : 'Trắc nghiệm',
+    skill: typeof item.skill === 'string' && item.skill.trim() ? item.skill.trim() : undefined,
+    questionType,
+    difficulty: item.isBoss === true ? 3 : parseDifficulty(item.difficulty),
     question: questionText,
     optionA,
     optionB,
     optionC,
     optionD,
     correctIndex,
-    explanation:
-      typeof item.explanation === 'string' && item.explanation.trim()
-        ? item.explanation.trim()
-        : `Đáp án đúng là: ${opts[correctIndex]}.`,
+    acceptedAnswers,
+    explanation: explanationText,
+    evidence:
+      typeof item.evidence === 'string' && item.evidence.trim() ? item.evidence.trim() : undefined,
     groupId:
       typeof item.groupId === 'string' && item.groupId.trim() ? item.groupId.trim() : undefined,
     passage:
       typeof item.passage === 'string' ? decodeMultilineText(item.passage) : undefined,
-    audioUrl:
-      typeof item.audioUrl === 'string' && item.audioUrl.trim() ? item.audioUrl.trim() : undefined,
+    wordBank: normalizeWordBank(item.wordBank),
+    audioUrl: sanitizeExternalMediaUrl(item.audioUrl),
     transcript:
       typeof item.transcript === 'string' ? decodeMultilineText(item.transcript) : undefined,
-    imageUrl: typeof item.imageUrl === 'string' && item.imageUrl.trim() ? item.imageUrl.trim() : undefined,
+    imageUrl: sanitizeExternalMediaUrl(item.imageUrl),
     source: rawSource,
     sourceFileId:
       typeof item.sourceFileId === 'string' && item.sourceFileId.trim()
         ? item.sourceFileId.trim()
         : undefined,
+    createdAt:
+      typeof item.createdAt === 'string' && item.createdAt.trim()
+        ? item.createdAt.trim()
+        : undefined,
   };
 }
 
-export function parseQuestionsFromJson(raw: string): { questions: QuestionItem[]; error?: string } {
+export function parseQuestionsFromJson(
+  raw: string,
+  options?: { fallbackClassName?: string; fallbackTestName?: string; source?: QuestionItem['source'] }
+): { questions: QuestionItem[]; error?: string } {
   try {
     const parsed = JSON.parse(raw);
+
+    // Tự động nhận diện chuẩn đề thi mới `mrson-exam-v1`
+    if (isMrSonExamV1(parsed)) {
+      const converted = parseMrSonJsonToQuizCatcher(parsed, {
+        fallbackClassName: options?.fallbackClassName,
+        fallbackTestName: options?.fallbackTestName,
+        source: options?.source ?? 'local',
+      });
+      if (converted.length === 0) {
+        return {
+          questions: [],
+          error: 'File JSON chuẩn mrson-exam-v1 không có câu hỏi hợp lệ nào (kiểm tra prompt, options và answerIndex).',
+        };
+      }
+      return { questions: converted };
+    }
+
     const list = Array.isArray(parsed) ? parsed : parsed?.questions || parsed?.questionBank;
     if (!Array.isArray(list) || list.length === 0) {
-      return { questions: [], error: 'File JSON phải chứa một mảng câu hỏi hợp lệ.' };
+      return { questions: [], error: 'File JSON phải chứa mảng câu hỏi hoặc đúng chuẩn mrson-exam-v1.' };
     }
     const normalized: QuestionItem[] = [];
     for (let i = 0; i < list.length; i++) {

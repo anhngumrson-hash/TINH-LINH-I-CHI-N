@@ -11,7 +11,7 @@ import mapVolcanoAnime from '../assets/images/map_volcano_anime_1796866055479.jp
 import mapOceanAnime from '../assets/images/map_ocean_anime_1796866060064.jpg';
 
 export const DEFAULT_GOOGLE_DRIVE_SYNC_URL =
-  'https://script.google.com/macros/s/AKfycbzfQxLtn7EDUnERFDyQMPVdkI1NL9gS9bUX3UFppzleo3RR-sGy9wvvYmVFhANF4xCqnw/exec';
+  'https://script.google.com/macros/s/AKfycbwvoYdYncvwNalwgqER-Llk4pRF2gUOZWv6qbFW9ywIPGK4h42RP9N6slM7u5XEo_7MCg/exec';
 
 export const DEFAULT_GOOGLE_DRIVE_ASSETS_URL =
   'https://script.google.com/macros/s/AKfycbw64QHf_IPpnNmzVWOFh-YAMFZO2fhNw0PKC0jCQcctpy9uP6sf-spney3QAoT4vZE/exec';

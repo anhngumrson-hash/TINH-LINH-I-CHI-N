@@ -9,8 +9,11 @@ import {
   FileText,
   Flame,
   Heart,
+  ListChecks,
   PauseCircle,
+  PenLine,
   RotateCcw,
+  Send,
   Shield,
   Sparkles,
   Star,
@@ -24,7 +27,13 @@ import {
 } from 'lucide-react';
 import { getTeamMascot } from '../../config/assetsConfig';
 import { MONSTER_MAP } from '../../data/monsters';
-import { getQuestionOptions, getSelectionKey } from '../../data/questions';
+import {
+  getModelAnswers,
+  getQuestionOptions,
+  getSelectionKey,
+  hasMcqOptions,
+  isWrittenQuestion,
+} from '../../data/questions';
 import { REGION_MAP } from '../../data/regions';
 import { audioEngine } from '../../services/audioEngine';
 import { driveAssetStore } from '../../services/driveAssetStore';
@@ -69,8 +78,10 @@ import {
   buildCompletedCorrectSentence,
   extractGrammarClues,
   FormattedExplanation,
+  FormattedOptionText,
   FormattedQuestion,
   getSmartFontSizes,
+  stripRichTags,
 } from '../battle/FormattedQuestion';
 import {
   InBattleEvolutionOverlay,
@@ -86,6 +97,7 @@ import {
 } from '../battle/ReadingPassagePanel';
 import { ScoreTugOfWarBar } from '../battle/ScoreTugOfWarBar';
 import { TopRightActionDock } from '../battle/TopRightActionDock';
+import { WrittenAnswerComparison } from '../battle/WrittenAnswerComparison';
 import { RollingNumber } from '../common/RollingNumber';
 import { UtilityControls } from '../common/UtilityControls';
 import {
@@ -93,6 +105,10 @@ import {
   calculateWrongPenalty,
   ScoreBreakdown,
 } from '../../utils/scoringEngine';
+import {
+  gradeWrittenAnswer,
+  WrittenGradeResult,
+} from '../../utils/writtenAnswerGrader';
 import { exportZaloSummaryPng } from '../../utils/zaloReportCanvas';
 
 interface BattleStageScreenProps {
@@ -265,6 +281,10 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const [explainOpenedFromCapture, setExplainOpenedFromCapture] = useState<boolean>(false);
   const [eliminatedIndices, setEliminatedIndices] = useState<number[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [writtenInput, setWrittenInput] = useState<string>('');
+  const [writtenResult, setWrittenResult] = useState<WrittenGradeResult | null>(null);
+  const [forceMcqForWritten, setForceMcqForWritten] = useState<boolean>(false);
+  const writtenInputRef = useRef<HTMLInputElement | null>(null);
   const [soloCombo, setSoloCombo] = useState<number>(0);
   const [soloScore, setSoloScore] = useState<number>(0);
   const [lastReward, setLastReward] = useState<{
@@ -337,7 +357,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     total?: number;
     kind?: 'reading' | 'listening' | 'mixed';
   }>({});
-  const [passageFontSize, setPassageFontSize] = useState<number>(19);
+  const [passageFontSize, setPassageFontSize] = useState<number>(38);
   const [passageZoomOpen, setPassageZoomOpen] = useState<boolean>(false);
   const [isReadingPassageAloud, setIsReadingPassageAloud] = useState<boolean>(false);
   const [readingPrepPaused, setReadingPrepPaused] = useState<boolean>(false);
@@ -587,6 +607,11 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   const elMeta = ELEMENT_META[monster.element];
   const rarityMeta = RARITY_META[monster.rarity];
   const options = getQuestionOptions(question);
+  const questionIsWritten = isWrittenQuestion(question);
+  const canSwitchToMcq = questionIsWritten && hasMcqOptions(question);
+  const isWrittenMode = questionIsWritten && !forceMcqForWritten;
+  const modelAnswers = getModelAnswers(question);
+  const canonicalCorrectText = modelAnswers[0] || options[question.correctIndex] || '';
 
   const hasPassage = Boolean(question?.passage?.trim());
   const hasListening = Boolean(question?.audioUrl?.trim() || question?.transcript?.trim());
@@ -622,19 +647,31 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     timeLeft <= 5 &&
     timeLeft > 0;
 
-  // Prepare listening track whenever current question changes
+  const listeningGroupScopeKey = question.groupId
+    ? `${question.className}::${question.testName}::${question.groupId}`
+    : undefined;
+
+  // Prepare listening track whenever current question changes (preserve audio within same groupId)
   useEffect(() => {
     if (hasListening) {
       listeningAudioService.prepareTrack(
         question.audioUrl,
         question.transcript,
         save.teaching,
-        save.audio.muted
+        save.audio.muted,
+        listeningGroupScopeKey
       );
     } else {
       listeningAudioService.stop();
     }
-  }, [hasListening, question.audioUrl, question.transcript, save.audio.muted, save.teaching]);
+  }, [
+    hasListening,
+    listeningGroupScopeKey,
+    question.audioUrl,
+    question.transcript,
+    save.audio.muted,
+    save.teaching,
+  ]);
 
   useEffect(() => {
     listeningAudioService.updateAudioPrefs(save.teaching, save.audio.muted);
@@ -643,10 +680,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
   // Pronounce completed correct sentence via British English TTS (used on Explanation Board)
   const handleReadCorrectSentence = useCallback(() => {
     setIsReadingPassageAloud(false);
-    const correctOption = options[question.correctIndex] ?? '';
-    const fullSentence = buildCompletedCorrectSentence(question.question, correctOption);
+    const fullSentence = buildCompletedCorrectSentence(question.question, canonicalCorrectText);
     ttsService.speak(fullSentence, save.teaching, save.audio.muted, setIsSpeaking);
-  }, [options, question.correctIndex, question.question, save.audio.muted, save.teaching]);
+  }, [canonicalCorrectText, question.question, save.audio.muted, save.teaching]);
+
+  // Auto-focus written answer input when entering a written-answer question
+  useEffect(() => {
+    if (phase === 'QUESTION' && isWrittenMode && !bossWagerPending && !allTeamCheckin) {
+      const timer = window.setTimeout(() => {
+        writtenInputRef.current?.focus();
+      }, 90);
+      return () => window.clearTimeout(timer);
+    }
+  }, [allTeamCheckin, bossWagerPending, isWrittenMode, phase, questionAnimKey]);
 
   // Hotkey [R]: Restart Listening audio from 0:00 if Listening question, else read English question via TTS (or full sentence in EXPLAIN)
   const handleReadQuestion = useCallback(() => {
@@ -662,7 +708,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       return;
     }
     setIsReadingPassageAloud(false);
-    ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
+    ttsService.speak(stripRichTags(question.question), save.teaching, save.audio.muted, setIsSpeaking);
   }, [bossWagerPending, handleReadCorrectSentence, hasListening, phase, question.question, save.audio.muted, save.teaching]);
 
   // Read aloud full Reading passage via TTS
@@ -674,7 +720,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       return;
     }
     listeningAudioService.pause();
-    ttsService.speak(question.passage, save.teaching, save.audio.muted, (speaking) => {
+    ttsService.speak(stripRichTags(question.passage), save.teaching, save.audio.muted, (speaking) => {
       setIsReadingPassageAloud(speaking);
       setIsSpeaking(speaking);
     });
@@ -709,12 +755,15 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     ) {
       lastAutoReadKeyRef.current = autoReadKey;
       if (hasListening) {
-        const trackKey = `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
+        const trackKey =
+          listeningGroupScopeKey ||
+          `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
         listeningAudioService.prepareTrack(
           question.audioUrl,
           question.transcript,
           save.teaching,
-          save.audio.muted
+          save.audio.muted,
+          listeningGroupScopeKey
         );
         if (autoPlayedTrackKeyRef.current !== trackKey) {
           autoPlayedTrackKeyRef.current = trackKey;
@@ -722,12 +771,13 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         }
       } else {
         setIsReadingPassageAloud(false);
-        ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
+        ttsService.speak(stripRichTags(question.question), save.teaching, save.audio.muted, setIsSpeaking);
       }
     }
   }, [
     bossWagerPending,
     hasListening,
+    listeningGroupScopeKey,
     phase,
     question.audioUrl,
     question.id,
@@ -760,23 +810,27 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     if (phase === 'QUESTION' && !bossWagerPending && !save.audio.muted) {
       lastAutoReadKeyRef.current = `${questionAnimKey}::${question.id}`;
       if (hasListening) {
-        const trackKey = `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
+        const trackKey =
+          listeningGroupScopeKey ||
+          `${(question.audioUrl || '').trim()}::${(question.transcript || '').trim()}`;
         autoPlayedTrackKeyRef.current = trackKey;
         listeningAudioService.prepareTrack(
           question.audioUrl,
           question.transcript,
           save.teaching,
-          save.audio.muted
+          save.audio.muted,
+          listeningGroupScopeKey
         );
         void listeningAudioService.play();
       } else {
         setIsReadingPassageAloud(false);
-        ttsService.speak(question.question, save.teaching, save.audio.muted, setIsSpeaking);
+        ttsService.speak(stripRichTags(question.question), save.teaching, save.audio.muted, setIsSpeaking);
       }
     }
   }, [
     bossWagerPending,
     hasListening,
+    listeningGroupScopeKey,
     listeningState.status,
     onToggleAutoRead,
     phase,
@@ -926,6 +980,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       setStasisActive(false);
       setEliminatedIndices([]);
       setSelectedIndex(null);
+      setWrittenInput('');
+      setWrittenResult(null);
+      setForceMcqForWritten(false);
       setWasTimeout(false);
       setStasisTriggeredNotice(false);
       setPhase('ENCOUNTER');
@@ -1073,6 +1130,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
       if (!keepStasis) setStasisActive(false);
       setEliminatedIndices([]);
       setSelectedIndex(null);
+      setWrittenInput('');
+      setWrittenResult(null);
+      setForceMcqForWritten(false);
       setWasTimeout(false);
       setStasisTriggeredNotice(false);
       setPhase('QUESTION');
@@ -1881,10 +1941,184 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     teamWagers,
   ]);
 
-  // Handle Answer Selection
+  // Shared Correct Answer Resolution (used by both MCQ buttons and Written-Answer submission)
+  const resolveCorrectAnswer = useCallback(() => {
+    audioEngine.playSfx('correct');
+    recordSectionStat(question.section, true);
+
+    const isDoubleScoreActive = doubleScoreArmed;
+    if (isDoubleScoreActive) {
+      setDoubleScoreArmed(false);
+    }
+
+    // In All-Team Mode (Party), pause to let teacher tick winning teams in 1 click!
+    if (mode === 'party' && partyMatchRef.current?.turnMode === 'all_team') {
+      setShieldsLeft(0);
+      setAllTeamCheckin({
+        selectedTeamIds: [1, 2],
+        isDoubleScoreActive,
+      });
+      return;
+    }
+
+    const applyShieldScoreModifiers = (
+      baseBreakdown: ScoreBreakdown,
+      orbBonus: number,
+      orbBonusLabel: string | null,
+      doubled: boolean
+    ): ScoreBreakdown => {
+      const chips = [...baseBreakdown.chips];
+      let total = baseBreakdown.totalPoints;
+      if (orbBonus > 0 && orbBonusLabel) {
+        total += orbBonus;
+        chips.push({ label: orbBonusLabel, points: orbBonus, tone: 'combo' });
+      }
+      if (doubled) {
+        chips.push({ label: '×2 Bùa Nhân Đôi', points: total, tone: 'combo' });
+        total *= 2;
+      }
+      return { ...baseBreakdown, totalPoints: total, chips };
+    };
+
+    // Check Boss Energy Shields
+    const shieldDamage =
+      activeOrbTier === 'master' ? shieldsLeft : activeOrbTier === 'great' ? 2 : 1;
+    const shieldsAfterHit = Math.max(0, shieldsLeft - shieldDamage);
+
+    if (shieldsLeft > 0 && shieldsAfterHit > 0) {
+      setShieldsLeft(shieldsAfterHit);
+      setPhase('SHIELD_BREAK');
+      audioEngine.playSfx('shield_break');
+      setComboPopKey((k) => k + 1);
+      triggerHitStopJuice();
+
+      let comboNow = 1;
+      let activeAccent = '#fde047';
+      let breakdown: ScoreBreakdown;
+
+      if (mode === 'solo') {
+        const nextCombo = soloCombo + 1;
+        comboNow = nextCombo;
+        const raw = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: true,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: nextCombo,
+        });
+        breakdown = applyShieldScoreModifiers(
+          raw,
+          activeOrbTier === 'great' ? 50 : 0,
+          activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
+          isDoubleScoreActive
+        );
+        setSoloCombo(nextCombo);
+        setSoloMaxCombo((m) => Math.max(m, nextCombo));
+        setSoloScore((prev) => prev + breakdown.totalPoints);
+        onRecordAnswerStat(true, nextCombo);
+      } else if (partyMatchRef.current) {
+        const cur = partyMatchRef.current;
+        const teams: PartyMatchState['teams'] = [
+          { ...cur.teams[0] },
+          { ...cur.teams[1] },
+        ];
+        const t = teams[cur.activeTeamIndex];
+        const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
+        comboNow = nextStreak;
+        const raw = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: true,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak,
+        });
+        breakdown = applyShieldScoreModifiers(
+          raw,
+          activeOrbTier === 'great' ? 50 : 0,
+          activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
+          isDoubleScoreActive
+        );
+        t.combo = nextStreak;
+        t.streak = nextStreak;
+        t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
+        t.correctCount += 1;
+        t.totalTurns = (t.totalTurns ?? 0) + 1;
+        t.score += breakdown.totalPoints;
+        activeAccent = getTeamMascot(t.mascotId).primaryColor;
+        const nextMatch: PartyMatchState = { ...cur, teams };
+        partyMatchRef.current = nextMatch;
+        onUpdatePartyMatch(nextMatch);
+      } else {
+        breakdown = calculateCorrectScore({
+          rarity: monster.rarity,
+          isShieldBreak: true,
+          timeLeft,
+          maxTime,
+          isUnlimitedTime,
+          nextStreak: 1,
+        });
+      }
+
+      showScoreBreakdown(breakdown, activeAccent);
+
+      const shieldFloaters: Array<Omit<FloatingRewardItem, 'id'>> = [
+        {
+          text: activeOrbTier === 'great' ? 'PHÁ 2 KHIÊN!' : 'PHÁ KHIÊN!',
+          tone: 'shield',
+          offsetX: 0,
+          delayMs: 0,
+        },
+      ];
+      if (comboNow >= 2) {
+        shieldFloaters.push({
+          text: `COMBO x${comboNow}!`,
+          tone: 'combo',
+          offsetX: 96,
+          delayMs: 110,
+        });
+      }
+      pushFloatingRewards(shieldFloaters);
+
+      schedule(() => {
+        loadNextQuestionForSameMonster(true);
+      }, 720);
+      return;
+    }
+
+    if (shieldsLeft > 0) {
+      setShieldsLeft(0);
+      audioEngine.playSfx('shield_break');
+    }
+
+    executeCaptureSequence(null, isDoubleScoreActive);
+  }, [
+    activeOrbTier,
+    doubleScoreArmed,
+    executeCaptureSequence,
+    isUnlimitedTime,
+    loadNextQuestionForSameMonster,
+    maxTime,
+    mode,
+    monster.rarity,
+    onRecordAnswerStat,
+    onUpdatePartyMatch,
+    pushFloatingRewards,
+    question.section,
+    recordSectionStat,
+    schedule,
+    shieldsLeft,
+    showScoreBreakdown,
+    soloCombo,
+    timeLeft,
+    triggerHitStopJuice,
+  ]);
+
+  // Handle MCQ Answer Selection
   const handleSelectAnswer = useCallback(
     (idx: 0 | 1 | 2 | 3) => {
-      if (phase !== 'QUESTION' || bossWagerPending || allTeamCheckin) return;
+      if (phase !== 'QUESTION' || bossWagerPending || allTeamCheckin || isWrittenMode) return;
       if (eliminatedIndices.includes(idx)) return;
 
       clearScheduledTimers();
@@ -1901,187 +2135,97 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         return;
       }
 
-      // CORRECT ANSWER!
-      audioEngine.playSfx('correct');
-      recordSectionStat(question.section, true);
-
-      const isDoubleScoreActive = doubleScoreArmed;
-      if (isDoubleScoreActive) {
-        setDoubleScoreArmed(false);
-      }
-
-      // In All-Team Mode (Party), pause to let teacher tick winning teams in 1 click!
-      if (mode === 'party' && partyMatchRef.current?.turnMode === 'all_team') {
-        setShieldsLeft(0);
-        setAllTeamCheckin({
-          selectedTeamIds: [1, 2],
-          isDoubleScoreActive,
-        });
-        return;
-      }
-
-      const applyShieldScoreModifiers = (
-        baseBreakdown: ScoreBreakdown,
-        orbBonus: number,
-        orbBonusLabel: string | null,
-        doubled: boolean
-      ): ScoreBreakdown => {
-        const chips = [...baseBreakdown.chips];
-        let total = baseBreakdown.totalPoints;
-        if (orbBonus > 0 && orbBonusLabel) {
-          total += orbBonus;
-          chips.push({ label: orbBonusLabel, points: orbBonus, tone: 'combo' });
-        }
-        if (doubled) {
-          chips.push({ label: '×2 Bùa Nhân Đôi', points: total, tone: 'combo' });
-          total *= 2;
-        }
-        return { ...baseBreakdown, totalPoints: total, chips };
-      };
-
-      // Check Boss Energy Shields
-      const shieldDamage =
-        activeOrbTier === 'master' ? shieldsLeft : activeOrbTier === 'great' ? 2 : 1;
-      const shieldsAfterHit = Math.max(0, shieldsLeft - shieldDamage);
-
-      if (shieldsLeft > 0 && shieldsAfterHit > 0) {
-        setShieldsLeft(shieldsAfterHit);
-        setPhase('SHIELD_BREAK');
-        audioEngine.playSfx('shield_break');
-        setComboPopKey((k) => k + 1);
-        triggerHitStopJuice();
-
-        let comboNow = 1;
-        let activeAccent = '#fde047';
-        let breakdown: ScoreBreakdown;
-
-        if (mode === 'solo') {
-          const nextCombo = soloCombo + 1;
-          comboNow = nextCombo;
-          const raw = calculateCorrectScore({
-            rarity: monster.rarity,
-            isShieldBreak: true,
-            timeLeft,
-            maxTime,
-            isUnlimitedTime,
-            nextStreak: nextCombo,
-          });
-          breakdown = applyShieldScoreModifiers(
-            raw,
-            activeOrbTier === 'great' ? 50 : 0,
-            activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
-            isDoubleScoreActive
-          );
-          setSoloCombo(nextCombo);
-          setSoloMaxCombo((m) => Math.max(m, nextCombo));
-          setSoloScore((prev) => prev + breakdown.totalPoints);
-          onRecordAnswerStat(true, nextCombo);
-        } else if (partyMatchRef.current) {
-          const cur = partyMatchRef.current;
-          const teams: PartyMatchState['teams'] = [
-            { ...cur.teams[0] },
-            { ...cur.teams[1] },
-          ];
-          const t = teams[cur.activeTeamIndex];
-          const nextStreak = (t.streak ?? t.combo ?? 0) + 1;
-          comboNow = nextStreak;
-          const raw = calculateCorrectScore({
-            rarity: monster.rarity,
-            isShieldBreak: true,
-            timeLeft,
-            maxTime,
-            isUnlimitedTime,
-            nextStreak,
-          });
-          breakdown = applyShieldScoreModifiers(
-            raw,
-            activeOrbTier === 'great' ? 50 : 0,
-            activeOrbTier === 'great' ? '+50 Cầu Siêu Cấp' : null,
-            isDoubleScoreActive
-          );
-          t.combo = nextStreak;
-          t.streak = nextStreak;
-          t.maxStreak = Math.max(t.maxStreak ?? 0, nextStreak);
-          t.correctCount += 1;
-          t.totalTurns = (t.totalTurns ?? 0) + 1;
-          t.score += breakdown.totalPoints;
-          activeAccent = getTeamMascot(t.mascotId).primaryColor;
-          const nextMatch: PartyMatchState = { ...cur, teams };
-          partyMatchRef.current = nextMatch;
-          onUpdatePartyMatch(nextMatch);
-        } else {
-          breakdown = calculateCorrectScore({
-            rarity: monster.rarity,
-            isShieldBreak: true,
-            timeLeft,
-            maxTime,
-            isUnlimitedTime,
-            nextStreak: 1,
-          });
-        }
-
-        showScoreBreakdown(breakdown, activeAccent);
-
-        const shieldFloaters: Array<Omit<FloatingRewardItem, 'id'>> = [
-          {
-            text: activeOrbTier === 'great' ? 'PHÁ 2 KHIÊN!' : 'PHÁ KHIÊN!',
-            tone: 'shield',
-            offsetX: 0,
-            delayMs: 0,
-          },
-        ];
-        if (comboNow >= 2) {
-          shieldFloaters.push({
-            text: `COMBO x${comboNow}!`,
-            tone: 'combo',
-            offsetX: 96,
-            delayMs: 110,
-          });
-        }
-        pushFloatingRewards(shieldFloaters);
-
-        schedule(() => {
-          loadNextQuestionForSameMonster(true);
-        }, 720);
-        return;
-      }
-
-      if (shieldsLeft > 0) {
-        setShieldsLeft(0);
-        audioEngine.playSfx('shield_break');
-      }
-
-      executeCaptureSequence(null, isDoubleScoreActive);
+      resolveCorrectAnswer();
     },
     [
-      activeOrbTier,
       allTeamCheckin,
       bossWagerPending,
       clearScheduledTimers,
-      doubleScoreArmed,
       eliminatedIndices,
-      executeCaptureSequence,
-      isUnlimitedTime,
-      loadNextQuestionForSameMonster,
-      maxTime,
-      mode,
-      monster.rarity,
-      onRecordAnswerStat,
-      onUpdatePartyMatch,
+      isWrittenMode,
       phase,
-      pushFloatingRewards,
       question.correctIndex,
-      question.section,
-      recordSectionStat,
-      schedule,
-      shieldsLeft,
-      showScoreBreakdown,
-      soloCombo,
-      timeLeft,
+      resolveCorrectAnswer,
       triggerFailSequence,
-      triggerHitStopJuice,
     ]
   );
+
+  // Handle Written Answer Submission (Tự luận / Viết lại câu / Điền từ)
+  const handleSubmitWrittenAnswer = useCallback(() => {
+    if (phase !== 'QUESTION' || bossWagerPending || allTeamCheckin || !isWrittenMode) return;
+    const trimmed = writtenInput.trim();
+    if (!trimmed) {
+      audioEngine.playSfx('fail');
+      onShowToast?.('warn', 'Hãy nhập đáp án trước khi bấm Kiểm tra!');
+      writtenInputRef.current?.focus();
+      return;
+    }
+
+    writtenInputRef.current?.blur();
+    clearScheduledTimers();
+    ttsService.stop();
+    listeningAudioService.pause();
+    setIsReadingPassageAloud(false);
+    setPassageZoomOpen(false);
+    setReadingPrepPaused(false);
+
+    const graded = gradeWrittenAnswer(trimmed, modelAnswers, question.question);
+    setWrittenResult(graded);
+
+    if (!graded.isCorrect) {
+      triggerFailSequence(false);
+      return;
+    }
+
+    if (graded.ignoredMinorNotes.length > 0) {
+      onShowToast?.(
+        'ok',
+        `✓ Chính xác! Đã bỏ qua lỗi không ảnh hưởng ngữ pháp: ${graded.ignoredMinorNotes.join(', ')}.`
+      );
+    }
+
+    resolveCorrectAnswer();
+  }, [
+    allTeamCheckin,
+    bossWagerPending,
+    clearScheduledTimers,
+    isWrittenMode,
+    modelAnswers,
+    onShowToast,
+    phase,
+    question.question,
+    resolveCorrectAnswer,
+    triggerFailSequence,
+    writtenInput,
+  ]);
+
+  // All-Team Mode shortcut for Written Questions: Reveal Model Answer & open Team Check-In directly
+  const handleRevealWrittenForAllTeams = useCallback(() => {
+    if (phase !== 'QUESTION' || bossWagerPending || allTeamCheckin || !isWrittenMode) return;
+    writtenInputRef.current?.blur();
+    clearScheduledTimers();
+    ttsService.stop();
+    listeningAudioService.pause();
+    setIsReadingPassageAloud(false);
+    setPassageZoomOpen(false);
+    setReadingPrepPaused(false);
+
+    const previewInput = writtenInput.trim();
+    if (previewInput) {
+      setWrittenResult(gradeWrittenAnswer(previewInput, modelAnswers, question.question));
+    }
+    resolveCorrectAnswer();
+  }, [
+    allTeamCheckin,
+    bossWagerPending,
+    clearScheduledTimers,
+    isWrittenMode,
+    modelAnswers,
+    phase,
+    question.question,
+    resolveCorrectAnswer,
+    writtenInput,
+  ]);
 
   // Select Active Pokeball Tier [Q] Basic, [W] Great, [O] Master
   const handleSelectOrbTier = useCallback(
@@ -2136,7 +2280,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     (item: Exclude<ShopItemId, 'orb' | 'great_orb' | 'master_orb'>) => {
       if (phase !== 'QUESTION' || bossWagerPending) return;
 
-      if (item === 'fifty_fifty' && eliminatedIndices.length > 0) return;
+      if (item === 'fifty_fifty') {
+        if (isWrittenMode) {
+          audioEngine.playSfx('fail');
+          onShowToast?.(
+            'warn',
+            canSwitchToMcq
+              ? 'Trợ giúp 50/50 dùng cho câu Trắc nghiệm — có thể bấm "Đổi sang A/B/C/D" nếu muốn dùng!'
+              : 'Trợ giúp 50/50 không áp dụng cho câu tự luận ghi đáp án!'
+          );
+          return;
+        }
+        if (eliminatedIndices.length > 0) return;
+      }
       if (item === 'time_crystal' && isUnlimitedTime) return;
       if (item === 'hint_lens' && hintLensActive) return;
       if (item === 'combo_shield' && comboShieldArmed) return;
@@ -2191,14 +2347,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
     },
     [
       bossWagerPending,
+      canSwitchToMcq,
       comboShieldArmed,
       doubleScoreArmed,
       eliminatedIndices.length,
       evolutionStoneArmed,
       hintLensActive,
       isUnlimitedTime,
+      isWrittenMode,
       mode,
       onConsumeSupportItem,
+      onShowToast,
       phase,
       question.correctIndex,
       schedule,
@@ -2368,18 +2527,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
         : 0;
 
   // Smart Auto-Scale & Adaptive Answer Layout (0% clipping; >= 42 chars or multiline -> 1-column 4 full-width bars!)
-  const maxOptionLength = Math.max(...options.map((o) => o.trim().length));
+  const maxOptionLength = Math.max(...options.map((o) => stripRichTags(o).trim().length));
   const isLargeTvFont = Boolean(save.teaching.largeTvFont);
   const { questionClass: smartQuestionFontClass, optionClass: smartOptionFontClass } =
-    getSmartFontSizes(question.question, maxOptionLength, isLargeTvFont);
+    getSmartFontSizes(question.question, maxOptionLength, isLargeTvFont, hasPassage);
   const isSingleColumnAnswers = options.some(
-    (o) => o.trim().length >= 42 || o.includes('\n')
+    (o) => stripRichTags(o).trim().length >= 42 || o.includes('\n')
   );
   const isLongQuestionLayout =
     isSingleColumnAnswers ||
-    question.question.length > 115 ||
+    stripRichTags(question.question).length > 115 ||
     question.question.includes('=>') ||
     question.question.includes('⇒');
+  const showEvidenceNow =
+    phase !== 'QUESTION' && phase !== 'ENCOUNTER' && phase !== 'BOSS_CUTIN';
 
   const monsterHoverTiltDeg =
     phase === 'QUESTION' && hoveredOptionIdx !== null
@@ -2763,7 +2924,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                 activeOrbTier={activeOrbTier}
                 onSelectOrbTier={handleSelectOrbTier}
                 onUseSupportItem={(id) => handleUseItem(id)}
-                fiftyUsed={eliminatedIndices.length > 0}
+                fiftyUsed={eliminatedIndices.length > 0 || isWrittenMode}
                 timeDisabled={isUnlimitedTime}
                 hintActive={hintLensActive}
                 comboShieldArmed={comboShieldArmed}
@@ -2922,16 +3083,19 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             <div
               className={`relative flex-1 min-h-0 ${
                 hasPassage && !bossWagerPending
-                  ? 'grid grid-cols-12 items-stretch gap-3 p-2.5'
+                  ? 'grid grid-cols-12 grid-rows-1 h-full items-stretch gap-3 p-2.5 overflow-hidden'
                   : 'grid grid-cols-12 items-center px-6 py-2'
               }`}
             >
-              {/* READING SPLIT-SCREEN LEFT COLUMN (7 cols — hidden during Boss Wager) OR LEFT DUEL PEDESTAL (5 cols) */}
+              {/* READING SPLIT-SCREEN LEFT COLUMN (8 cols, height-bounded for smooth vertical scrolling) OR LEFT DUEL PEDESTAL (5 cols) */}
               {hasPassage && question.passage && !bossWagerPending ? (
-                <div className="col-span-7 flex min-h-0 flex-col gap-2 z-20">
-                  <div className="flex-1 min-h-0">
+                <div className="col-span-8 h-full flex min-h-0 flex-col gap-2 z-20 overflow-hidden">
+                  <div className="flex-1 min-h-0 overflow-hidden">
                     <ReadingPassagePanel
                       passage={question.passage}
+                      wordBank={question.wordBank}
+                      evidence={question.evidence}
+                      showEvidence={showEvidenceNow}
                       accentColor={elMeta.color}
                       glowRgba={elMeta.glow}
                       fontSize={passageFontSize}
@@ -3083,7 +3247,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               {/* RIGHT PEDESTAL: Floating Rarity Nameplate + Wild Monster (max-h-34vh) + Parabolic Capture Target */}
               <div
                 className={`relative flex h-full flex-col items-center justify-end pb-3 transition-transform duration-500 ease-out ${
-                  hasPassage && !bossWagerPending ? 'col-span-5 min-h-0' : 'col-span-5'
+                  hasPassage && !bossWagerPending ? 'col-span-4 min-h-0' : 'col-span-5'
                 }`}
                 style={{
                   transform: isStageZoomed ? 'scale(1.14)' : 'scale(1)',
@@ -3418,6 +3582,12 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       <Users className="h-4 w-4" />
                       <span>ĐỒNG LOẠT CẢ LỚP — CHỌN NHANH CÁC ĐỘI TRẢ LỜI ĐÚNG:</span>
                     </div>
+                    {isWrittenMode && canonicalCorrectText && (
+                      <div className="rounded-lg border border-emerald-400/50 bg-emerald-950/70 px-3 py-1.5 text-sm xl:text-base font-black text-emerald-100">
+                        <span className="text-emerald-300 uppercase text-xs mr-2">Đáp án mẫu:</span>
+                        <span>{canonicalCorrectText}</span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-3">
                       {partyMatch.teams.map((tm) => {
                         const checked = allTeamCheckin.selectedTeamIds.includes(tm.id);
@@ -3756,16 +3926,24 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
             </div>
           ) : (
             <div
-              className={`shrink-0 max-h-[54vh] overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5 ${
+              className={`shrink-0 ${
+                hasPassage ? 'max-h-[45vh]' : 'max-h-[54vh]'
+              } reading-scroll overflow-y-auto flex flex-col gap-2.5 pr-0.5 pb-1.5 ${
                 phase === 'ANSWER_WRONG' ? 'animate-question-wobble' : ''
               }`}
             >
-              {/* Floating 40% Frosted Glass Question Card (No enclosing outer dark frame) */}
+              {/* Floating Frosted Glass Question Card (Extra strong blur & darker backdrop when Reading Passage is active) */}
             <div
-              className={`shrink-0 flex flex-col gap-2 rounded-2xl border bg-slate-950/40 backdrop-blur-md backdrop-saturate-150 px-4 py-2.5 xl:px-5 xl:py-3 shadow-[0_8px_28px_rgba(2,6,23,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] transition-colors ${
+              className={`shrink-0 flex flex-col gap-2 rounded-2xl border backdrop-saturate-150 px-4 py-2.5 xl:px-5 xl:py-3 transition-colors ${
+                hasPassage
+                  ? 'bg-slate-950/88 backdrop-blur-2xl shadow-[0_10px_34px_rgba(2,6,23,0.72),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                  : 'bg-slate-950/40 backdrop-blur-md shadow-[0_8px_28px_rgba(2,6,23,0.38),inset_0_1px_0_rgba(255,255,255,0.28)]'
+              } ${
                 phase === 'ANSWER_WRONG'
                   ? 'border-rose-400/90 shadow-[0_0_32px_rgba(244,63,94,0.6)]'
-                  : 'border-white/30'
+                  : hasPassage
+                    ? 'border-white/45'
+                    : 'border-white/30'
               }`}
             >
               {/* Clean Top Question Header Strip */}
@@ -3776,13 +3954,53 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   <span className="font-display text-emerald-300 tabular-nums shrink-0">
                     Câu {questionIndexDisplay} / {totalQuestionsInTest}
                   </span>
+                  {questionIsWritten && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-300/70">·</span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-cyan-300/60 bg-cyan-500/20 px-2 py-0.5 text-[11px] xl:text-xs font-extrabold text-cyan-200 shrink-0">
+                        <PenLine className="h-3 w-3" />
+                        <span>{isWrittenMode ? 'Ghi đáp án' : 'Trắc nghiệm'}</span>
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-slate-300/70 hidden xl:inline">·</span>
                   <span className="hidden xl:inline text-slate-200/90 text-xs whitespace-nowrap">
-                    [1–4] Đáp án · [E] Giải thích · [R] Phát lại · [B] Tập trung
+                    {isWrittenMode
+                      ? '[Enter] Kiểm tra · [E] Giải thích · [R] Phát lại · [B] Tập trung'
+                      : '[1–4] Đáp án · [E] Giải thích · [R] Phát lại · [B] Tập trung'}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {canSwitchToMcq && (
+                    <button
+                      type="button"
+                      disabled={phase !== 'QUESTION' || Boolean(allTeamCheckin)}
+                      onClick={() => {
+                        audioEngine.playSfx('click');
+                        setForceMcqForWritten((v) => !v);
+                      }}
+                      title={
+                        isWrittenMode
+                          ? 'Chuyển câu này sang dạng 4 đáp án A/B/C/D'
+                          : 'Quay lại ô ghi đáp án tự luận & so sánh với đáp án mẫu'
+                      }
+                      className="tv-focusable flex items-center gap-1.5 rounded-md border border-cyan-300/60 bg-slate-950/50 backdrop-blur-md hover:bg-cyan-400 hover:text-slate-950 disabled:opacity-45 px-2.5 py-1 text-xs xl:text-sm font-bold text-cyan-200 transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      {isWrittenMode ? (
+                        <>
+                          <ListChecks className="h-3.5 w-3.5" />
+                          <span>Đổi sang A/B/C/D</span>
+                        </>
+                      ) : (
+                        <>
+                          <PenLine className="h-3.5 w-3.5" />
+                          <span>Ghi đáp án</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleRestartFromFirstQuestion}
@@ -3871,7 +4089,85 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               </div>
             </div>
 
-            {/* 4 Independent Floating Tactile 3D Frosted Glass Answer Buttons directly over Battle Background */}
+            {/* WRITTEN ANSWER INPUT & MODEL COMPARISON OR 4 FLOATING MCQ BUTTONS */}
+            {isWrittenMode ? (
+              <div className="w-full space-y-2.5">
+                <div className="rounded-2xl border-2 border-cyan-400/65 bg-slate-950/88 backdrop-blur-2xl px-4 py-3.5 xl:px-5 xl:py-4 shadow-[0_10px_32px_rgba(2,6,23,0.72),inset_0_1px_0_rgba(255,255,255,0.2)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="written-answer-input"
+                      className="flex items-center gap-2 font-display text-xs xl:text-sm font-black uppercase tracking-wider text-cyan-300"
+                    >
+                      <PenLine className="h-4 w-4 text-cyan-300 shrink-0" />
+                      <span>Ô GHI ĐÁP ÁN TIẾNG ANH</span>
+                    </label>
+                    <span className="text-[11px] xl:text-xs font-bold text-emerald-200/90">
+                      Tự động bỏ qua lỗi viết hoa đầu câu &amp; dấu câu không ảnh hưởng ngữ pháp
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    <input
+                      id="written-answer-input"
+                      ref={writtenInputRef}
+                      type="text"
+                      value={writtenInput}
+                      disabled={phase !== 'QUESTION' || Boolean(allTeamCheckin)}
+                      onChange={(e) => setWrittenInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSubmitWrittenAnswer();
+                        }
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="Gõ đáp án của em tại đây rồi bấm Enter để kiểm tra & so sánh với đáp án mẫu..."
+                      className={`flex-1 min-w-0 rounded-xl border-2 bg-slate-900/95 px-4 py-3 font-bold text-white placeholder:text-slate-400 outline-none transition-all ${smartOptionFontClass} ${
+                        writtenResult
+                          ? writtenResult.isCorrect
+                            ? 'border-emerald-400 ring-2 ring-emerald-400/40'
+                            : 'border-rose-400 ring-2 ring-rose-400/40'
+                          : 'border-cyan-400/70 focus:border-emerald-300 focus:ring-2 focus:ring-emerald-400/40'
+                      }`}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={phase !== 'QUESTION' || Boolean(allTeamCheckin)}
+                      onClick={handleSubmitWrittenAnswer}
+                      className="tv-focusable btn-3d-cta clip-angled-sm flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300 hover:brightness-105 disabled:opacity-45 px-5 py-3 text-base xl:text-lg font-black text-slate-950 cursor-pointer whitespace-nowrap shrink-0"
+                      style={{ '--cta-ledge': '#047857' } as React.CSSProperties}
+                    >
+                      <Send className="h-5 w-5" />
+                      <span>Kiểm Tra &amp; So Sánh</span>
+                    </button>
+
+                    {mode === 'party' && isAllTeamMode && (
+                      <button
+                        type="button"
+                        disabled={phase !== 'QUESTION' || Boolean(allTeamCheckin)}
+                        onClick={handleRevealWrittenForAllTeams}
+                        title="Hiện đáp án mẫu ngay để đối chiếu bảng con của 2 đội"
+                        className="tv-focusable btn-3d-cta clip-angled-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-300 to-yellow-300 hover:brightness-105 disabled:opacity-45 px-4 py-3 text-sm xl:text-base font-black text-slate-950 cursor-pointer whitespace-nowrap shrink-0"
+                        style={{ '--cta-ledge': '#b45309' } as React.CSSProperties}
+                      >
+                        <Users className="h-4 w-4" />
+                        <span>Đáp Án Mẫu &amp; Chấm Đội</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {writtenResult && (
+                  <WrittenAnswerComparison
+                    result={writtenResult}
+                    compact
+                    largeFont={isLargeTvFont}
+                  />
+                )}
+              </div>
+            ) : (
             <div
               className={`w-full grid ${
                 isSingleColumnAnswers
@@ -3933,7 +4229,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                       }
                       className={`tv-focusable btn-3d-answer ${
                         !isWrongReveal ? 'animate-option-stagger' : ''
-                      } rounded-xl border-2 h-auto min-h-[54px] flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer ${buttonVisualClass}`}
+                      } rounded-xl border-2 h-auto min-h-[54px] flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer ${buttonVisualClass} ${
+                        hasPassage && !isEliminated ? '!backdrop-blur-2xl shadow-[0_6px_22px_rgba(2,6,23,0.65)]' : ''
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
@@ -3954,7 +4252,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         <span
                           className={`font-bold whitespace-normal break-words min-w-0 flex-1 [text-shadow:0_2px_4px_rgba(2,6,23,0.98),0_0_14px_rgba(2,6,23,0.88)] ${smartOptionFontClass}`}
                         >
-                          {opt}
+                          <FormattedOptionText text={opt} />
                         </span>
                       </div>
 
@@ -3966,6 +4264,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                   );
               })}
             </div>
+            )}
           </div>
           )}
 
@@ -4036,7 +4335,7 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     <div className="whitespace-normal break-words">
                       <FormattedQuestion
                         text={question.question}
-                        filledAnswer={options[question.correctIndex]}
+                        filledAnswer={canonicalCorrectText}
                         sizeClassName={
                           isLargeTvFont
                             ? 'text-[26px] xl:text-[32px] leading-[1.45]'
@@ -4047,28 +4346,61 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* 2. Verbatim Correct Answer + Direct Wrong Answer Comparison */}
-                  <div className="rounded-xl bg-emerald-950/80 border-2 border-[#34D399]/85 px-6 py-4 space-y-2 shadow-[0_0_26px_rgba(52,211,153,0.22)]">
-                    <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-[#34D399]">
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>2. ĐÁP ÁN ĐÚNG NGUYÊN VĂN</span>
-                    </div>
-                    <div
-                      className={`font-black text-white leading-snug whitespace-normal break-words ${
-                        isLargeTvFont ? 'text-[28px] xl:text-[32px]' : 'text-[24px] xl:text-[26px]'
-                      }`}
-                    >
-                      {OPTION_LETTERS[question.correctIndex]}. {options[question.correctIndex]}
-                    </div>
-                    {wrongSelectedText && (
-                      <div className="pt-1.5 border-t border-emerald-500/30 text-base xl:text-lg font-bold text-rose-300/90 line-through whitespace-normal break-words">
-                        Đáp án vừa chọn: {wrongSelectedText}
+                  {/* 2. Verbatim Correct Answer + Direct Comparison (Written Diff or MCQ) */}
+                  {writtenResult ? (
+                    <WrittenAnswerComparison
+                      result={writtenResult}
+                      largeFont={isLargeTvFont}
+                    />
+                  ) : isWrittenMode ? (
+                    <div className="rounded-xl bg-emerald-950/80 border-2 border-[#34D399]/85 px-6 py-4 space-y-2.5 shadow-[0_0_26px_rgba(52,211,153,0.22)]">
+                      <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-[#34D399]">
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>2. ĐÁP ÁN MẪU CHUẨN</span>
                       </div>
-                    )}
-                  </div>
+                      <div
+                        className={`font-black text-white leading-snug whitespace-normal break-words ${
+                          isLargeTvFont ? 'text-[28px] xl:text-[32px]' : 'text-[24px] xl:text-[26px]'
+                        }`}
+                      >
+                        <FormattedOptionText text={canonicalCorrectText} />
+                      </div>
+                      {modelAnswers.length > 1 && (
+                        <div className="pt-2 border-t border-emerald-500/30 space-y-1 text-sm xl:text-base font-bold text-emerald-100">
+                          <div className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                            Các đáp án mẫu khác cũng được chấp nhận:
+                          </div>
+                          {modelAnswers.slice(1).map((alt, idx) => (
+                            <div key={idx}>• {alt}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-emerald-950/80 border-2 border-[#34D399]/85 px-6 py-4 space-y-2 shadow-[0_0_26px_rgba(52,211,153,0.22)]">
+                      <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-[#34D399]">
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>2. ĐÁP ÁN ĐÚNG NGUYÊN VĂN</span>
+                      </div>
+                      <div
+                        className={`font-black text-white leading-snug whitespace-normal break-words ${
+                          isLargeTvFont ? 'text-[28px] xl:text-[32px]' : 'text-[24px] xl:text-[26px]'
+                        }`}
+                      >
+                        {OPTION_LETTERS[question.correctIndex]}.{' '}
+                        <FormattedOptionText text={options[question.correctIndex]} />
+                      </div>
+                      {wrongSelectedText && (
+                        <div className="pt-1.5 border-t border-emerald-500/30 text-base xl:text-lg font-bold text-rose-300/90 line-through whitespace-normal break-words">
+                          Đáp án vừa chọn:{' '}
+                          <FormattedOptionText text={wrongSelectedText} />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  {/* 3. Vietnamese Grammar Explanation / Translation / Formula */}
-                  <div className="rounded-xl bg-slate-900/90 border border-amber-400/55 px-6 py-4 space-y-2">
+                  {/* 3. Vietnamese Grammar Explanation / Translation / Formula + Evidence */}
+                  <div className="rounded-xl bg-slate-900/90 border border-amber-400/55 px-6 py-4 space-y-3">
                     <div className="text-xs xl:text-sm font-black uppercase tracking-wider text-amber-300">
                       3. GIẢI THÍCH TIẾNG VIỆT · DỊCH NGHĨA &amp; CÔNG THỨC NGỮ PHÁP
                     </div>
@@ -4080,6 +4412,20 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                           : 'text-[22px] xl:text-[24px] leading-[1.6]'
                       }
                     />
+                    {question.evidence && question.evidence.trim().length > 0 && (
+                      <div className="rounded-lg border border-emerald-400/50 bg-emerald-500/12 px-4 py-2.5">
+                        <div className="text-xs font-black uppercase tracking-wider text-emerald-300 mb-1">
+                          DẪN CHỨNG TRONG BÀI (EVIDENCE)
+                        </div>
+                        <p
+                          className={`font-bold text-emerald-100 whitespace-normal break-words ${
+                            isLargeTvFont ? 'text-xl xl:text-2xl' : 'text-lg xl:text-xl'
+                          }`}
+                        >
+                          “<FormattedOptionText text={question.evidence.trim()} />”
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {/* 4. Bottom Action Bar with Tactile 3D Next Question CTA */}
@@ -4098,6 +4444,17 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
                         <Volume2 className={`h-5 w-5 ${isSpeaking ? 'animate-pulse' : ''}`} />
                         <span>Đọc Lại Câu Đúng [R]</span>
                       </button>
+
+                      {hasPassage && question.passage && (
+                        <button
+                          type="button"
+                          onClick={() => setPassageZoomOpen(true)}
+                          className="btn-juice flex items-center gap-1.5 rounded-xl bg-sky-950/80 hover:bg-sky-400 hover:text-slate-950 border border-sky-400/60 px-4 py-3 text-sm xl:text-base font-bold text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <BookOpen className="h-4 w-4" />
+                          <span>Xem đoạn văn [Tab]</span>
+                        </button>
+                      )}
 
                       {hasListening && (
                         <button
@@ -4142,6 +4499,9 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
           {passageZoomOpen && hasPassage && question.passage && (
             <ReadingPassageFullscreenModal
               passage={question.passage}
+              wordBank={question.wordBank}
+              evidence={question.evidence}
+              showEvidence={showEvidenceNow}
               accentColor={elMeta.color}
               fontSize={passageFontSize}
               onChangeFontSize={setPassageFontSize}
@@ -4159,6 +4519,8 @@ export const BattleStageScreen: React.FC<BattleStageScreenProps> = ({
               transcript={question.transcript}
               activeLineIndex={listeningState.activeLineIndex}
               isPlaying={isListeningPlaying}
+              evidence={question.evidence}
+              showEvidence={showEvidenceNow}
               onClose={() => setTranscriptOpen(false)}
             />
           )}
